@@ -491,8 +491,12 @@ private fun EmbedSurface(
                 handleRef = handle
                 currentOnHandle(handle)
 
-                isFocusable = true
-                isFocusableInTouchMode = true
+                // Focusable on TV only, for the remote (see update below). A
+                // phone's page never needs focus (taps reach it all the
+                // same), and one that took it from the chat box handed it
+                // back, keyboard up, when the next video's page replaced it.
+                isFocusable = isTv
+                isFocusableInTouchMode = isTv
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
                 overScrollMode = android.view.View.OVER_SCROLL_NEVER
