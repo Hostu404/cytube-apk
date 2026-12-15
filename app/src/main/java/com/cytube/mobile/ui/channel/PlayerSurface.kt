@@ -67,6 +67,7 @@ import com.cytube.mobile.net.MediaTypes
 import com.cytube.mobile.player.DownloadWatch
 import com.cytube.mobile.player.MediaBytes
 import com.cytube.mobile.player.NativePlayerHandle
+import com.cytube.mobile.player.PlaybackLocks
 import com.cytube.mobile.player.PlaybackFailures
 import com.cytube.mobile.player.PlayerHandle
 import com.cytube.mobile.player.ResolvedStream
@@ -84,6 +85,7 @@ import com.cytube.mobile.webview.EMBED_ENDED_SENTINEL
 import com.cytube.mobile.webview.EMBED_ERROR_SENTINEL
 import com.cytube.mobile.webview.EMBED_PAGE_ORIGIN
 import com.cytube.mobile.webview.EMBED_STATE_SENTINEL
+import com.cytube.mobile.webview.KeepPlayingWebView
 import com.cytube.mobile.webview.PROVIDER_EMBED_TYPES
 import com.cytube.mobile.webview.WebLocalNetwork
 import com.cytube.mobile.webview.dailymotionSdkHtml
@@ -92,6 +94,7 @@ import com.cytube.mobile.webview.sameSite
 import com.cytube.mobile.webview.streamableSdkHtml
 import com.cytube.mobile.webview.vimeoSdkHtml
 import com.cytube.mobile.webview.youtubeIframeApiHtml
+import com.cytube.mobile.webview.youtubeLoadJs
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Job
@@ -110,10 +113,11 @@ internal val LocalPlayerCovered = compositionLocalOf { false }
 /**
  * Layer 4: player implementations.
  *
- * NATIVE and NEWPIPE are the same ExoPlayer surface — the only difference is
- * where the URL comes from. That is deliberate: it means both go through the
- * same PlayerHandle and therefore the same SyncEngine, so switching between a
- * YouTube item and a film mid-playlist changes the source and nothing else.
+ * NATIVE and the looked-up types (Google Drive, Streamable, PeerTube) are the
+ * same ExoPlayer surface — the only difference is where the URL comes from.
+ * That is deliberate: they all go through the same PlayerHandle and therefore
+ * the same SyncEngine, so switching between a Drive item and a film
+ * mid-playlist changes the source and nothing else.
  */
 
 /** Ceiling ExoPlayer will buffer toward under good network — see ExoSurface's
@@ -256,7 +260,9 @@ fun PlayerSurface(
  *  `window.__cytubeEmbed` object each embed page defines (see WebEmbedHtml). */
 private class EmbedPlayerHandle(
     private var webView: WebView?,
-    initialMedia: MediaFrame
+    initialMedia: MediaFrame,
+    /** The phone kept awake while it plays, for the screen off. */
+    private val locks: PlaybackLocks? = null
 ) : PlayerHandle {
     override var mediaId: String? = initialMedia.id
         private set
@@ -305,6 +311,7 @@ private class EmbedPlayerHandle(
     /** Called when the page says its video ended. */
     fun onEnded() {
         ended = true
+        locks?.hold(false)
     }
 
     /** Called with each state report from the page. */
@@ -318,6 +325,7 @@ private class EmbedPlayerHandle(
             volumeAppliedWhilePlaying = true
             applyVolume()
         }
+        locks?.hold(!paused)
     }
 
     override fun play() {
@@ -328,6 +336,7 @@ private class EmbedPlayerHandle(
         // paused" state. The JS side will confirm this on its next report()
         // regardless; this just stops this handle from lying in the meantime.
         isPaused = false
+        locks?.hold(true)
         webView?.evaluateJavascript(
             "if (window.__cytubeEmbed && window.__cytubeEmbed.play) window.__cytubeEmbed.play();",
             null
@@ -336,6 +345,7 @@ private class EmbedPlayerHandle(
 
     override fun pause() {
         isPaused = true
+        locks?.hold(false)
         webView?.evaluateJavascript(
             "if (window.__cytubeEmbed && window.__cytubeEmbed.pause) window.__cytubeEmbed.pause();",
             null
@@ -377,7 +387,28 @@ private class EmbedPlayerHandle(
     }
 
     override fun release() {
+        locks?.hold(false)
         webView = null
+    }
+
+    /** An embedded YouTube player moves on to another YouTube video in place
+     *  (see PlayerHandle.switchTo): the page's own player loads it, and this
+     *  reads as the new item until the page reports on it. */
+    override fun switchTo(media: MediaFrame, startSeconds: Double): Boolean {
+        val view = webView ?: return false
+        if (mediaType != "yt" || media.type != "yt") return false
+        val js = youtubeLoadJs(media.id, startSeconds, media.paused) ?: return false
+        view.evaluateJavascript(js, null)
+        mediaId = media.id
+        mediaType = media.type
+        mediaLengthSeconds = media.seconds
+        ended = false
+        isPaused = media.paused
+        isBuffering = !media.paused
+        lastCurrentTime = startSeconds.coerceAtLeast(0.0)
+        lastTimeAtMs = SystemClock.elapsedRealtime()
+        locks?.hold(!media.paused)
+        return true
     }
 
     private companion object {
@@ -441,7 +472,9 @@ private fun EmbedSurface(
             .graphicsLayer { this.alpha = alpha },
         factory = { ctx ->
             CookieManager.getInstance().setAcceptCookie(true)
-            WebView(ctx).apply {
+            // Plays on with the app out of sight or the screen off (see
+            // KeepPlayingWebView), with the phone kept awake meanwhile.
+            KeepPlayingWebView(ctx).apply {
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
                 // Without this AndroidView leaves the WebView at WRAP_CONTENT,
@@ -454,7 +487,7 @@ private fun EmbedSurface(
                 )
                 setBackgroundColor(android.graphics.Color.BLACK)
 
-                val handle = EmbedPlayerHandle(this, media)
+                val handle = EmbedPlayerHandle(this, media, PlaybackLocks(ctx))
                 handleRef = handle
                 currentOnHandle(handle)
 

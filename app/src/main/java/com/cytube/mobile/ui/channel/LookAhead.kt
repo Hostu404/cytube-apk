@@ -6,7 +6,8 @@ import com.cytube.mobile.net.PlaylistItem
  * The next video's stream looked up before it's due: a minute before the
  * current item ends, the playlist's next item, once, so that when the channel
  * moves on the player finds its stream already in the resolvers' cache (kept 5
- * minutes) rather than waiting a few seconds on YouTube or Google Drive.
+ * minutes) rather than waiting on its lookup (Google Drive, Streamable or
+ * PeerTube).
  */
 internal object LookAhead {
     const val SECONDS = 60

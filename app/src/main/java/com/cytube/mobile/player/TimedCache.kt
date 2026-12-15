@@ -3,7 +3,7 @@ package com.cytube.mobile.player
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Small TTL cache shared by the resolvers (YouTubeResolver, GoogleDriveResolver,
+ * Small TTL cache shared by the resolvers (GoogleDriveResolver,
  * PeerTubeResolver, StreamableResolver), so they all expire and evict the
  * same way.
  *

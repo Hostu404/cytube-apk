@@ -73,8 +73,8 @@ object GoogleDriveResolver {
      */
     val STREAM_HEADERS: Map<String, String> = mapOf("User-Agent" to "")
 
-    // Same reasoning as YouTubeResolver's cache: these URLs are signed and
-    // time-limited, so this only needs to survive a player-surface rebuild.
+    // These URLs are signed and time-limited, so this only needs to survive a
+    // player-surface rebuild.
     private val cache = TimedCache<String, Resolved>(ttlMs = 5 * 60 * 1000L, evictAboveSize = 20)
 
     /** Drops a cached URL for [fileId] after playback of it failed, so the
@@ -121,10 +121,9 @@ object GoogleDriveResolver {
                 ?.optJSONObject("formatStreamingData")
                 ?: throw IllegalStateException("No playable streams for this Google Drive video")
 
-            // Progressive (muxed audio+video) only — same constraint as
-            // YouTubeResolver: adaptive tracks are separate video-only and
-            // audio-only streams that would need a MergingMediaSource, which
-            // this does not do today.
+            // Progressive (muxed audio+video) only: adaptive tracks are
+            // separate video-only and audio-only streams that would need a
+            // MergingMediaSource, which this does not do today.
             val resolved = bestProgressive(streaming.optJSONArray("progressiveTranscodes"))
                 ?: throw IllegalStateException("No muxed stream for this Google Drive video")
 

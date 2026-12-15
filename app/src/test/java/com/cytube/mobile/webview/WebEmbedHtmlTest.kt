@@ -2,6 +2,7 @@ package com.cytube.mobile.webview
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,6 +21,19 @@ class WebEmbedHtmlTest {
         assertFalse(SAFE_EMBED_ID_REGEX.matches("id' OR '1'='1"))
         assertFalse(SAFE_EMBED_ID_REGEX.matches("id\" style=\"background:red\""))
         assertFalse(SAFE_EMBED_ID_REGEX.matches("invalid spaces"))
+    }
+
+    // The playlist moving on in the background: the same YouTube player loads
+    // the next video, cued if the room is paused; never for a bad id.
+    @Test
+    fun youtubeLoad_movesTheSamePlayerOnAndRefusesABadId() {
+        assertEquals(
+            "if (window.__cytubeEmbed && window.__cytubeEmbed.load) window.__cytubeEmbed.load('dQw4w9WgXcQ', 42, false);",
+            youtubeLoadJs("dQw4w9WgXcQ", 42.7, paused = false)
+        )
+        assertTrue(youtubeLoadJs("dQw4w9WgXcQ", -3.0, paused = true)!!.endsWith("load('dQw4w9WgXcQ', 0, true);"))
+        assertNull(youtubeLoadJs("x'); alert(1); ('", 0.0, paused = false))
+        assertTrue(youtubeIframeApiHtml("dQw4w9WgXcQ").contains("load: function(id, s, paused)"))
     }
 
     @Test

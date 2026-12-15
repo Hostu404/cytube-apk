@@ -52,8 +52,8 @@ android {
         debug { isMinifyEnabled = false }
         release {
             // R8 is safe to turn on now that the keep rules for every
-            // reflection-touching dependency (Socket.IO, OkHttp/okio,
-            // NewPipeExtractor) live in proguard-rules.pro.
+            // reflection-touching dependency (Socket.IO, OkHttp/okio) live in
+            // proguard-rules.pro.
             isMinifyEnabled = true
             isShrinkResources = true
             // Phones and Fire TV / Android TV devices are all ARM. The FFmpeg
@@ -73,17 +73,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-        // Core library desugaring is deliberately OFF.
-        //
-        // It rewrites java.util.stream.* to j$.util.stream.*, and it did not
-        // apply that rewrite consistently across NewPipeExtractor and its
-        // nanojson dependency: the call site still looked for
-        //   streamAsJsonObjects()Ljava/util/stream/Stream;
-        // while the rewritten JsonArray returned j$/util/stream/Stream, so
-        // every extraction died with NoSuchMethodError.
-        //
-        // minSdk is 26 and java.util.stream has been available since API 24,
-        // so there is nothing here that needs desugaring in the first place.
+        // Core library desugaring is off: minSdk is 26 and java.util.stream
+        // has been available since API 24, so nothing here needs it.
     }
     // Kotlin's jvmTarget follows compileOptions.targetCompatibility (17) with
     // AGP 9's built-in Kotlin, so there's no separate kotlinOptions block.
@@ -161,12 +152,6 @@ dependencies {
     implementation(libs.socketio)
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
-    implementation(libs.newpipe.extractor) {
-        // Rhino's javax.script adapter. NewPipe calls Rhino directly, and
-        // Android has no javax.script, so all it did was make R8 warn about
-        // a "missing service class" (javax.script.ScriptEngineFactory).
-        exclude(group = "org.mozilla", module = "rhino-engine")
-    }
 
     testImplementation(libs.junit)
     // Android's own org.json is only a stub in local unit tests (every call

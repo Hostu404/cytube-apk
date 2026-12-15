@@ -43,15 +43,16 @@ use out of it:
 ### Watching
 
 * Playback stays in sync with the room, with an adjustable sync tolerance. Small drift is corrected by briefly speeding up or slowing down rather than jumping.
-* Native playback for YouTube, direct files, HLS, Google Drive, Streamable and PeerTube
-* Embedded playback for YouTube live streams, Dailymotion, Vimeo, Odysee and custom embeds (such as 8chan) — the video plays inside the app while chat, playlist and sync stay native
+* Native playback for direct files, HLS, Google Drive, Streamable and PeerTube
+* Embedded playback for YouTube, Dailymotion, Vimeo, Odysee and custom embeds (such as 8chan) — the video plays inside the app while chat, playlist and sync stay native
 * Compatibility View (the full CyTube page) as a fallback for sources neither can handle, such as Twitch
 * Plays DTS, Dolby Digital and Dolby TrueHD audio (common in film rips) even on devices that can't decode it themselves, using built-in FFmpeg decoders
 * For videos offered in several qualities, picks one your connection can handle, steps down if playback stalls and back up when it can
 * Turn off "stay in sync" to watch your own picks from the playlist without affecting anyone else; it moves on to your next pick when one finishes
-* Subtitles: the **CC** button turns on a video's subtitles and picks between them — a custom manifest's subtitle files, a Google Drive video's, YouTube captions, or ones inside the stream. They stay off until you turn them on, and stay on for the next video once you have
+* Subtitles: the **CC** button turns on a video's subtitles and picks between them — a custom manifest's subtitle files, a Google Drive video's, or ones inside the stream (YouTube videos have the CC button in YouTube's own player). They stay off until you turn them on, and stay on for the next video once you have
 * Fullscreen and mute toggle
 * Lights down (phone): **Lights down** in the ⋮ menu dims everything around the video. Touch the screen to lift them a little for a moment; everything still works while dimmed
+* Background play (phone): leave the app or turn the screen off and what's playing carries on, in the app's own player and in embeds alike (YouTube, 8chan streams and the rest), with no notification. A YouTube embed moves on to the room's next YouTube video in the background too. It lasts as long as Android lets the app run, which on some phones is only a few minutes
 
 ### Chat
 
@@ -189,8 +190,6 @@ not something invented from scratch. It also depends on:
 - [Socket.IO (Java client)](https://github.com/socketio/socket.io-client-java) —
   the same realtime protocol the CyTube site itself speaks
 - [OkHttp](https://square.github.io/okhttp/) — networking
-- [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) —
-  resolving YouTube items to a direct stream
 - [Jsoup](https://jsoup.org/) — parsing/sanitising the HTML CyTube sends for
   chat, MOTDs, and polls
 - [Coil](https://coil-kt.github.io/coil/) — image and animated-GIF loading

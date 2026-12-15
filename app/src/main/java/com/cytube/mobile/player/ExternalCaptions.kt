@@ -37,12 +37,11 @@ private val subtitleHttp by lazy {
 
 /**
  * Subtitle files the app fetches and draws itself rather than handing to
- * the player: CyTube's (a custom manifest's textTracks, Google Drive's) and
- * YouTube's captions (see YouTubeResolver.captionTracks). Only subtitles
- * inside the stream itself are left to the player.
+ * the player: CyTube's (a custom manifest's textTracks, Google Drive's).
+ * Only subtitles inside the stream itself are left to the player.
  *
  * Handed to the player, every subtitle file has to be fetched before the
- * video can start, and one that fails (a dead link, YouTube rate limiting)
+ * video can start, and one that fails (a dead link, a rate-limited server)
  * holds the start up and then restarts the video without it. Fetched here,
  * nothing is downloaded until a track is picked (or a manifest's default
  * one starts showing), the video never waits for it, and a file that can't

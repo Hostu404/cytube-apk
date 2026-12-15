@@ -15,18 +15,6 @@
 -keep class okhttp3.** { *; }
 -keep interface okhttp3.** { *; }
 
-# ---- NewPipeExtractor (YouTube resolving) ----
-# Pulls in Mozilla Rhino (evaluates YouTube's cipher JS) and nanojson, both
-# reflection-heavy. Keeping the whole tree costs some APK size but a broken
-# YouTube extraction from an over-eager strip would be silent until someone
-# hit it in the field.
--keep class org.schabi.newpipe.extractor.** { *; }
--dontwarn org.schabi.newpipe.extractor.**
--keep class org.mozilla.javascript.** { *; }
--dontwarn org.mozilla.javascript.**
--keep class com.grack.nanojson.** { *; }
--dontwarn com.grack.nanojson.**
-
 # ---- Jsoup (chat/MOTD/poll HTML handling) ----
 -dontwarn org.jsoup.**
 

@@ -1653,7 +1653,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * A newly-attached backend (fresh media, or a player-type switch) starts
-     * unmuted at the ExoPlayer/NewPipe level regardless of what the user had
+     * unmuted at the ExoPlayer/embed level regardless of what the user had
      * chosen before — PlayerHandle has no memory of it. Re-apply the current
      * mute state here so switching items, or falling back to a different
      * player, never silently un-mutes audio the user turned off.
@@ -1689,7 +1689,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Background playback (Home/Recents) is intentionally NOT paused here —
      * see MainActivity: leaving the foreground without entering PiP now just
-     * lets ExoPlayer/NewPipe keep running, the same as PiP already did, so
+     * lets the player keep running, the same as PiP already did, so
      * audio (and video, once the user returns) continues rather than being
      * artificially stopped. This toggle is purely the user's own mute
      * preference, independent of that.
@@ -1858,7 +1858,17 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         backgroundLoadJob?.cancel()
         val handle = current as? NativePlayerHandle
         if (handle == null) {
-            current.pause()
+            // An embedded player can't be swapped for a new one while the UI
+            // is stopped, but a YouTube one can move on to the next YouTube
+            // video in place (PlayerHandle.switchTo), so a playlist of them
+            // plays on in the background. Anything else stops here.
+            if (current.switchTo(media, backgroundStartTime(media))) {
+                Log.i(TAG, "background: embed moved on to type=${media.type} id=${media.id}")
+                playerAttachedAtMs = SystemClock.elapsedRealtime()
+                attachedMediaId = media.id
+            } else {
+                current.pause()
+            }
             return
         }
         when (val kind = s.player) {
@@ -2041,7 +2051,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
     private fun resolvePlayer(media: MediaFrame): MediaTypes.Player =
         when (_state.value.effectiveMode) {
             CompatMode.WEB -> MediaTypes.Player.WEB
-            else -> MediaTypes.playerFor(media.type, media.hasDirect, media.embedPlayableSrc, media.isLivestream)
+            else -> MediaTypes.playerFor(media.type, media.hasDirect, media.embedPlayableSrc)
         }
 
     /**
@@ -2086,7 +2096,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
      * user's seat — chat, playlist, sync, tilt-triggered fullscreen and the
      * Nico overlay all keep working exactly as they did a moment ago, only
      * the decoder behind the video itself changed, the same way switching
-     * between NATIVE/NEWPIPE/GDRIVE already happens without asking. WebView
+     * between NATIVE/GDRIVE/STREAMABLE already happens without asking. WebView
      * mode is the one that actually costs something (it drops the socket
      * entirely), so that's the one still worth a prompt. Guarded against the
      * backend that just failed *being* EMBED itself, so a broken
@@ -3111,7 +3121,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
 
         /** How long after a new item or player SyncEngine holds off on all
          *  position correction (seeks and speed nudges) — see
-         *  SyncEngine.apply. Long enough to cover Google Drive / NewPipe resolution +
+         *  SyncEngine.apply. Long enough to cover Google Drive resolution +
          *  initial container parsing and buffering; short enough that a
          *  channel that's genuinely out of sync still gets corrected quickly. */
         const val SYNC_GRACE_MS = 3_500L

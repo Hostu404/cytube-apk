@@ -1277,7 +1277,7 @@ fun ChannelScreen(
                         }
                         // Dedicated mute toggle, immediately left of the chat
                         // button. Backed by PlayerHandle.setVolume (already
-                        // implemented by every native/NewPipe/GDrive handle) via
+                        // implemented by every native/GDrive handle) via
                         // ChannelViewModel.toggleMute — purely an audio flag, so
                         // toggling it never pauses, seeks, or otherwise disrupts
                         // playback. EMBED/WEB have no PlayerHandle to mute (see
@@ -2540,7 +2540,6 @@ private fun backendNote(state: ChannelUiState): String {
     val label = MediaTypes.label(media.type)
     return when (state.player) {
         MediaTypes.Player.NATIVE -> "Playing $label natively."
-        MediaTypes.Player.NEWPIPE -> "Playing $label natively via NewPipe."
         MediaTypes.Player.GDRIVE -> "Playing $label natively via Google Drive."
         MediaTypes.Player.STREAMABLE -> "Playing $label natively via Streamable."
         MediaTypes.Player.PEERTUBE -> "Playing $label natively via PeerTube."

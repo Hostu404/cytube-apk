@@ -11,11 +11,10 @@ class MediaTypesAndEmotesTest {
     @Test fun playerChoice() {
         assertEquals(MediaTypes.Player.NATIVE, MediaTypes.playerFor("fi", hasDirect = false))
         assertEquals(MediaTypes.Player.NATIVE, MediaTypes.playerFor("cm", hasDirect = true))
-        assertEquals(MediaTypes.Player.NEWPIPE, MediaTypes.playerFor("yt", hasDirect = false))
         assertEquals(
-            "live YouTube goes to YouTube's own player",
+            "YouTube plays in YouTube's own player",
             MediaTypes.Player.EMBED,
-            MediaTypes.playerFor("yt", hasDirect = false, embedPlayableSrc = "https://www.youtube.com/embed/x", isLive = true)
+            MediaTypes.playerFor("yt", hasDirect = false, embedPlayableSrc = "https://www.youtube.com/embed/x")
         )
         assertEquals(MediaTypes.Player.GDRIVE, MediaTypes.playerFor("gd", hasDirect = false))
         assertEquals(MediaTypes.Player.STREAMABLE, MediaTypes.playerFor("sb", hasDirect = false))

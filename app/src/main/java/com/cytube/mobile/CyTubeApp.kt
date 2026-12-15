@@ -32,10 +32,9 @@ class CyTubeApp : Application(), ImageLoaderFactory {
         // Both of these in the background, so the first screen doesn't wait
         // for them. The HTTP client: building it sets up TLS (a moment on a
         // slow TV stick). The home screen only uses it off the main thread,
-        // and a channel, opened after that, finds it ready. (NewPipe, which
-        // used to be set up with it here, is now set up at the first YouTube
-        // lookup: see YouTubeResolver.init.) And this run's media cache,
-        // ready before the first video (see Graph.prepareMediaCache).
+        // and a channel, opened after that, finds it ready. And this run's
+        // media cache, ready before the first video (see
+        // Graph.prepareMediaCache).
         Graph.prepareHttp()
         Graph.prepareMediaCache(this)
     }

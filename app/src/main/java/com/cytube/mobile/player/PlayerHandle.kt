@@ -1,5 +1,7 @@
 package com.cytube.mobile.player
 
+import com.cytube.mobile.net.MediaFrame
+
 /**
  * One interface, two backends: NativePlayerHandle (Media3) and the embed
  * handle in PlayerSurface (a provider's player in a WebView). SyncEngine
@@ -48,4 +50,14 @@ interface PlayerHandle {
     suspend fun currentTimeSeconds(): Double
     fun setVolume(volume: Float)
     fun release()
+
+    /**
+     * Moves this player on to [media] in place, [startSeconds] in (cued rather
+     * than played if [media] is paused): for when the app is out of sight and
+     * the screen code that would make a new player for it isn't running (see
+     * ChannelViewModel.loadWhileInBackground). True if it did; false if this
+     * player can't, which is all but an embedded YouTube one moving on to
+     * another YouTube video.
+     */
+    fun switchTo(media: MediaFrame, startSeconds: Double): Boolean = false
 }

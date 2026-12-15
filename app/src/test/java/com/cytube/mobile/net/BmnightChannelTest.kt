@@ -29,7 +29,7 @@ class BmnightChannelTest {
         assertEquals("Bad Movie Night", frame.title)
         assertEquals("https://stream.zzzchan.xyz/", frame.embedPlayableSrc)
 
-        val player = MediaTypes.playerFor(frame.type, frame.hasDirect, frame.embedPlayableSrc, frame.isLivestream)
+        val player = MediaTypes.playerFor(frame.type, frame.hasDirect, frame.embedPlayableSrc)
         assertEquals(MediaTypes.Player.EMBED, player)
     }
 

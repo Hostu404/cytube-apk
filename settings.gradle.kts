@@ -21,8 +21,6 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        // NewPipeExtractor publishes here, not to Maven Central.
-        maven { url = uri("https://jitpack.io") }
     }
 }
 rootProject.name = "CyTube"

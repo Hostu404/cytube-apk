@@ -14,13 +14,13 @@ data class ResolvedStream(
      *  the on-disk media cache keeps different encodes of the same video
      *  apart — see NativePlayerHandle.loadUrl. */
     val variant: String = "",
-    /** Subtitles the resolver found with the stream (YouTube's captions). */
+    /** Subtitles the resolver found with the stream (none of today's do). */
     val textTracks: List<TextTrackSource> = emptyList()
 )
 
 /**
  * The player types whose stream has to be looked up before Media3 can play
- * it (YouTube, Google Drive, Streamable, PeerTube), behind one interface.
+ * it (Google Drive, Streamable, PeerTube), behind one interface.
  * Used by the player surface and by ChannelViewModel, which loads the next
  * item itself while the app is in the background.
  */
@@ -30,7 +30,6 @@ object StreamResolvers {
 
     /** A fresh cached stream for [id], without any network work. */
     fun cached(player: MediaTypes.Player, id: String): ResolvedStream? = when (player) {
-        MediaTypes.Player.NEWPIPE -> YouTubeResolver.cached(id)?.let(::youTubeStream)
         MediaTypes.Player.GDRIVE -> GoogleDriveResolver.cached(id)?.let { driveStream(it) }
         MediaTypes.Player.STREAMABLE -> StreamableResolver.cached(id)?.let { ResolvedStream(it.url, it.mimeType, variant = it.label) }
         MediaTypes.Player.PEERTUBE -> PeerTubeResolver.cached(id)?.let { ResolvedStream(it.url, it.mimeType, variant = it.label) }
@@ -53,7 +52,6 @@ object StreamResolvers {
     }
 
     private suspend fun lookUp(player: MediaTypes.Player, id: String): Result<ResolvedStream> = when (player) {
-        MediaTypes.Player.NEWPIPE -> YouTubeResolver.resolve(id).map(::youTubeStream)
         MediaTypes.Player.GDRIVE -> GoogleDriveResolver.resolve(Graph.http, id).map { driveStream(it) }
         MediaTypes.Player.STREAMABLE -> StreamableResolver.resolve(Graph.http, id).map { ResolvedStream(it.url, it.mimeType, variant = it.label) }
         MediaTypes.Player.PEERTUBE -> PeerTubeResolver.resolve(Graph.http, id).map { ResolvedStream(it.url, it.mimeType, variant = it.label) }
@@ -67,7 +65,6 @@ object StreamResolvers {
     fun invalidate(player: MediaTypes.Player, id: String) {
         lookups.forget(player to id)
         when (player) {
-            MediaTypes.Player.NEWPIPE -> YouTubeResolver.invalidate(id)
             MediaTypes.Player.GDRIVE -> GoogleDriveResolver.invalidate(id)
             MediaTypes.Player.STREAMABLE -> StreamableResolver.invalidate(id)
             MediaTypes.Player.PEERTUBE -> PeerTubeResolver.invalidate(id)
@@ -75,23 +72,18 @@ object StreamResolvers {
         }
     }
 
-    /** For messages: "YouTube lookup failed: …". */
+    /** For messages: "Google Drive lookup failed: …". */
     fun providerName(player: MediaTypes.Player): String = when (player) {
-        MediaTypes.Player.NEWPIPE -> "YouTube"
         MediaTypes.Player.GDRIVE -> "Google Drive"
         MediaTypes.Player.STREAMABLE -> "Streamable"
         MediaTypes.Player.PEERTUBE -> "PeerTube"
         else -> player.name
     }
 
-    private fun youTubeStream(it: YouTubeResolver.Resolved) =
-        ResolvedStream(it.url, it.mimeType, variant = it.label, textTracks = it.textTracks)
-
     private fun driveStream(it: GoogleDriveResolver.Resolved) =
         ResolvedStream(it.url, it.mimeType, GoogleDriveResolver.STREAM_HEADERS, it.label)
 
     private val RESOLVED = setOf(
-        MediaTypes.Player.NEWPIPE,
         MediaTypes.Player.GDRIVE,
         MediaTypes.Player.STREAMABLE,
         MediaTypes.Player.PEERTUBE

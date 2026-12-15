@@ -27,8 +27,6 @@ object MediaTypes {
     enum class Player {
         /** Media3 on a URL we already have. */
         NATIVE,
-        /** Media3 on a URL NewPipeExtractor resolves first. */
-        NEWPIPE,
         /** Media3 on a URL GoogleDriveResolver resolves first. */
         GDRIVE,
         /** Media3 on a URL StreamableResolver resolves first. */
@@ -86,24 +84,10 @@ object MediaTypes {
     fun playerFor(
         type: String,
         hasDirect: Boolean,
-        embedPlayableSrc: String? = null,
-        /** MediaFrame.isLivestream — true when the server's own seconds
-         *  field says this item has no fixed duration. Confirmed live: a yt
-         *  item that fails through NEWPIPE with this set is a genuine
-         *  NewPipeExtractor/Media3 limitation, not a fluke — the exact same
-         *  stream played fine both through YouTube's own iframe (what EMBED
-         *  loads for yt — see knownEmbedUrl) and through the whole real
-         *  CyTube page (WEB), both of which hand live playback to YouTube's
-         *  own player instead of resolving a raw manifest themselves. Going
-         *  straight to EMBED for a live yt item skips the doomed NEWPIPE
-         *  attempt (and whatever error it surfaces first) rather than
-         *  reacting to its failure after the fact. */
-        isLive: Boolean = false
+        embedPlayableSrc: String? = null
     ): Player = when {
         type in PLAYABLE_ID -> Player.NATIVE
         hasDirect -> Player.NATIVE          // cm, gd-with-userscript-metadata
-        type == "yt" && isLive && !embedPlayableSrc.isNullOrBlank() -> Player.EMBED
-        type == "yt" -> Player.NEWPIPE
         type == "gd" -> Player.GDRIVE
         type == "sb" -> Player.STREAMABLE
         type == "pt" -> Player.PEERTUBE
@@ -154,12 +138,10 @@ object MediaTypes {
      * page. Checked directly against CyTube's own resolution source
      * (get-info.js and @cytube/mediaquery's provider modules), not assumed:
      *
-     *  - yt (YouTube): used for live items (see playerFor's isLive), and as
-     *    the fallback when NEWPIPE fails (ChannelViewModel.
-     *    reportPlaybackFailure). youtube.com/embed/ works for anything that
-     *    made it into a CyTube playlist in the first place: mediaquery's
-     *    youtube.js rejects non-embeddable videos at add-time
-     *    (video.status.embeddable).
+     *  - yt (YouTube): what every YouTube item plays through (EMBED).
+     *    youtube.com/embed/ works for anything that made it into a CyTube
+     *    playlist in the first place: mediaquery's youtube.js rejects
+     *    non-embeddable videos at add-time (video.status.embeddable).
      *  - vi (Vimeo): mediaquery's vimeo.js only fills meta.direct via
      *    lookupAndExtract, but CyTube's get-info.js vi handler calls plain
      *    lookup instead, which never touches meta.direct — so Vimeo items

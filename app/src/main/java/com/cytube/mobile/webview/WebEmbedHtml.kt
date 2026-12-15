@@ -238,6 +238,14 @@ fun youtubeIframeApiHtml(id: String, initialTime: Double = 0.0, initialPaused: B
                     if (player.setVolume) player.setVolume(v * 100);
                   }
                 }
+              },
+              // Another video in this same player (see youtubeLoadJs): the
+              // playlist moving on while the app is out of sight.
+              load: function(id, s, paused) {
+                if (!player) return;
+                var next = { videoId: id, startSeconds: s };
+                if (paused) { if (player.cueVideoById) player.cueVideoById(next); }
+                else if (player.loadVideoById) player.loadVideoById(next);
               }
             };
             setInterval(reportState, 1000);
@@ -246,6 +254,15 @@ fun youtubeIframeApiHtml(id: String, initialTime: Double = 0.0, initialPaused: B
         </body>
         </html>
     """.trimIndent()
+}
+
+/** For the YouTube page (youtubeIframeApiHtml): its player moved on to video
+ *  [id] in place, [startSeconds] in, cued rather than played if [paused]. Null
+ *  for an id that fails the page's own safety check. */
+fun youtubeLoadJs(id: String, startSeconds: Double, paused: Boolean): String? {
+    if (!SAFE_EMBED_ID_REGEX.matches(id)) return null
+    val start = if (startSeconds > 0) startSeconds.toInt() else 0
+    return "if (window.__cytubeEmbed && window.__cytubeEmbed.load) window.__cytubeEmbed.load('$id', $start, $paused);"
 }
 
 fun vimeoSdkHtml(id: String, initialTime: Double = 0.0, initialPaused: Boolean = false): String {
