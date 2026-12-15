@@ -84,6 +84,9 @@ fun HomeScreen(
     val initialFocusRequester = remember { FocusRequester() }
     val princeShown = showPrince && !isTv
     val prince = rememberPrinceState(SEARCH_HINT)
+    // At Christmas, one time in four as this page opens, a frog in a Santa suit
+    // walks across the search bar (see SantaWalk).
+    val santa = rememberSantaVisit()
     // Update and news alerts (see UpdateAlerts): phone only, looked for at most
     // twice a day as this page opens, with nothing running in the background.
     val updateAlerts = remember { UpdateAlerts(context.applicationContext) }
@@ -199,6 +202,7 @@ fun HomeScreen(
                     onQueryChange = vm::setQuery,
                     onSubmit = { state.submitName?.let(onOpenChannel) },
                     isTv = isTv,
+                    santa = santa,
                     prince = prince.takeIf { princeShown }
                 )
             }
@@ -314,6 +318,8 @@ private fun SearchField(
     onQueryChange: (String) -> Unit,
     onSubmit: () -> Unit,
     isTv: Boolean,
+    /** This visit's chance of Santa walking across the bar (see SantaWalk). */
+    santa: SantaVisit,
     /** Set when cot is on: Prince, who sits in the bar. */
     prince: PrinceState? = null
 ) {
@@ -322,108 +328,121 @@ private fun SearchField(
     val colors = MaterialTheme.colorScheme
     // In the box: searching, which wakes Prince (see Prince).
     var searching by remember { mutableStateOf(false) }
-    MaTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        placeholder = SEARCH_HINT,
-        // The hint (with Prince, the one it takes letters from), and after it, at
-        // midnight on New Year's Eve, fireworks (see NewYearFireworks): phone
-        // only, and not while you're in the box.
-        placeholderContent = { style ->
-            Row(Modifier.height(IntrinsicSize.Min)) {
-                if (prince != null) PrinceHint(prince, SEARCH_HINT, style)
-                else Text(SEARCH_HINT, style = style, color = colors.onSurfaceVariant, maxLines = 1)
-                if (!isTv) {
-                    NewYearFireworks(
-                        shown = !searching,
-                        modifier = Modifier.weight(1f).fillMaxHeight().padding(start = 16.dp)
+    Box {
+        MaTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = SEARCH_HINT,
+            // The hint (with Prince, the one it takes letters from), and after it, at
+            // midnight on New Year's Eve, fireworks (see NewYearFireworks): phone
+            // only, and not while you're in the box.
+            placeholderContent = { style ->
+                Row(Modifier.height(IntrinsicSize.Min)) {
+                    if (prince != null) PrinceHint(prince, SEARCH_HINT, style)
+                    else Text(SEARCH_HINT, style = style, color = colors.onSurfaceVariant, maxLines = 1)
+                    if (!isTv) {
+                        NewYearFireworks(
+                            shown = !searching,
+                            modifier = Modifier.weight(1f).fillMaxHeight().padding(start = 16.dp)
+                        )
+                    }
+                }
+            },
+            // On TV the on-screen keyboard covers the screen and takes the
+            // remote's D-pad itself, so after typing its action key is the way
+            // out: it closes the keyboard and moves down to the results (the
+            // "Join /name" card first, when the name is a valid channel). Before,
+            // it tried to open the channel straight away, and when it couldn't
+            // the keyboard just stayed up, leaving no way out but Back.
+            keyboardOptions = KeyboardOptions(imeAction = if (isTv) ImeAction.Search else ImeAction.Go),
+            keyboardActions = KeyboardActions(
+                onGo = { onSubmit() },
+                onSearch = {
+                    keyboard?.hide()
+                    focusManager.moveFocus(FocusDirection.Down)
+                }
+            ),
+            leading = {
+                Icon(
+                    Icons.Default.Search,
+                    contentDescription = null,
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            },
+            trailing = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear", tint = colors.onSurfaceVariant)
+                    }
+                }
+                if (prince != null) {
+                    Prince(
+                        state = prince,
+                        // Sitting on the bar's line: its feet at the bottom of
+                        // its spot, just above the line. It's drawn about 32dp
+                        // tall, reaching up out of its spot; the spot is room
+                        // for it at the right and its pile of letters beside it.
+                        modifier = Modifier
+                            .align(Alignment.Bottom)
+                            .padding(start = 8.dp, bottom = 2.dp)
+                            .size(width = 64.dp, height = 38.dp),
+                        wakeKey = query,
+                        // Strolls only over an empty bar, and not while you're in it.
+                        roam = query.isEmpty() && !searching,
+                        // Searching wakes it, and it stays up while you are.
+                        keepAwake = searching
                     )
                 }
-            }
-        },
-        // On TV the on-screen keyboard covers the screen and takes the
-        // remote's D-pad itself, so after typing its action key is the way
-        // out: it closes the keyboard and moves down to the results (the
-        // "Join /name" card first, when the name is a valid channel). Before,
-        // it tried to open the channel straight away, and when it couldn't
-        // the keyboard just stayed up, leaving no way out but Back.
-        keyboardOptions = KeyboardOptions(imeAction = if (isTv) ImeAction.Search else ImeAction.Go),
-        keyboardActions = KeyboardActions(
-            onGo = { onSubmit() },
-            onSearch = {
-                keyboard?.hide()
-                focusManager.moveFocus(FocusDirection.Down)
-            }
-        ),
-        leading = {
-            Icon(
-                Icons.Default.Search,
-                contentDescription = null,
-                tint = colors.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-        },
-        trailing = {
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = colors.onSurfaceVariant)
-                }
-            }
-            if (prince != null) {
-                Prince(
-                    state = prince,
-                    // Sitting on the bar's line: its feet at the bottom of
-                    // its spot, just above the line. It's drawn about 32dp
-                    // tall, reaching up out of its spot; the spot is room
-                    // for it at the right and its pile of letters beside it.
-                    modifier = Modifier
-                        .align(Alignment.Bottom)
-                        .padding(start = 8.dp, bottom = 2.dp)
-                        .size(width = 64.dp, height = 38.dp),
-                    wakeKey = query,
-                    // Strolls only over an empty bar, and not while you're in it.
-                    roam = query.isEmpty() && !searching,
-                    // Searching wakes it, and it stays up while you are.
-                    keepAwake = searching
-                )
-            }
-        },
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = Ma.MarginStart, end = Ma.MarginEnd, top = 16.dp, bottom = 8.dp)
-            .onFocusChanged { searching = it.isFocused }
-            // A tap on Prince, wherever it's got to along the bar, is for it,
-            // not for the box.
-            .then(if (prince != null) Modifier.princeTaps(prince) else Modifier)
-            .then(
-                if (isTv) {
-                    // Focusing this field on TV pops the on-screen keyboard, and
-                    // a bare D-pad Down press here was landing in the handoff
-                    // between that IME window and the activity's own window —
-                    // an "Input dispatching timed out (Application does not have
-                    // a focused window)" ANR that reproduced every time on the
-                    // TV emulator. onPreviewKeyEvent sees Down before the field
-                    // (and the IME it triggers) ever gets a chance to touch it,
-                    // so it's consumed here and turned into an explicit Compose
-                    // focus move instead — no IME window transition involved.
-                    // The keyboard is closed first, so focus doesn't move on
-                    // with it still sitting over the list.
-                    Modifier.onPreviewKeyEvent { event ->
-                        if (event.key != Key.DirectionDown) {
-                            false
-                        } else {
-                            if (event.type == KeyEventType.KeyDown) {
-                                keyboard?.hide()
-                                runCatching { focusManager.moveFocus(FocusDirection.Down) }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = Ma.MarginStart, end = Ma.MarginEnd, top = 16.dp, bottom = 8.dp)
+                .onFocusChanged { searching = it.isFocused }
+                // A tap on Prince, wherever it's got to along the bar, is for it,
+                // not for the box.
+                .then(if (prince != null) Modifier.princeTaps(prince) else Modifier)
+                .then(
+                    if (isTv) {
+                        // Focusing this field on TV pops the on-screen keyboard, and
+                        // a bare D-pad Down press here was landing in the handoff
+                        // between that IME window and the activity's own window —
+                        // an "Input dispatching timed out (Application does not have
+                        // a focused window)" ANR that reproduced every time on the
+                        // TV emulator. onPreviewKeyEvent sees Down before the field
+                        // (and the IME it triggers) ever gets a chance to touch it,
+                        // so it's consumed here and turned into an explicit Compose
+                        // focus move instead — no IME window transition involved.
+                        // The keyboard is closed first, so focus doesn't move on
+                        // with it still sitting over the list.
+                        Modifier.onPreviewKeyEvent { event ->
+                            if (event.key != Key.DirectionDown) {
+                                false
+                            } else {
+                                if (event.type == KeyEventType.KeyDown) {
+                                    keyboard?.hide()
+                                    runCatching { focusManager.moveFocus(FocusDirection.Down) }
+                                }
+                                true
                             }
-                            true
                         }
+                    } else {
+                        Modifier
                     }
-                } else {
-                    Modifier
-                }
+                )
+        )
+        // At Christmas, sometimes, a frog in a Santa suit walks across the bar (see
+        // SantaWalk): phone only, setting off only while the bar's empty and not being
+        // typed in, then seeing it through. Over its whole width, with the bar's own bottom
+        // padding so that his ground is its line; taps go through him to the bar.
+        if (!isTv) {
+            SantaWalk(
+                santa,
+                barFree = query.isEmpty() && !searching,
+                modifier = Modifier.matchParentSize().padding(bottom = 8.dp)
             )
-    )
+        }
+    }
 }
 
 /** "Join /name" for a typed channel name, as a raised card. Its colour is
