@@ -142,6 +142,19 @@ fun SettingsScreen(
                 steps = 8
             ) { scope.launch { store.setAccuracy(it.toDouble()) } }
 
+            SwitchRow(
+                title = "YouTube in the app's player",
+                subtitle = if (isTv) {
+                    "Play YouTube videos in the app's own player, without YouTube's ads. " +
+                        "Turn off to use YouTube's player, with its captions."
+                } else {
+                    "Play YouTube videos in the app's own player: alongside music from other " +
+                        "apps, in picture-in-picture and without YouTube's ads. Turn off to use " +
+                        "YouTube's player, with its captions."
+                },
+                checked = settings.youTubeNative
+            ) { scope.launch { store.setYouTubeNative(it) } }
+
             if (!isTv) {
                 SwitchRow(
                     title = "Picture-in-picture",

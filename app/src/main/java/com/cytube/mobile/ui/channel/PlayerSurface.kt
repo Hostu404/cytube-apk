@@ -72,6 +72,7 @@ import com.cytube.mobile.player.PlaybackFailures
 import com.cytube.mobile.player.PlayerHandle
 import com.cytube.mobile.player.ResolvedStream
 import com.cytube.mobile.player.StreamResolvers
+import com.cytube.mobile.player.YouTubeResolver
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -100,6 +101,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -886,6 +888,23 @@ private fun Media3Surface(
             }
     }
 
+    // YouTube's stream comes by a way YouTube doesn't publish, so it's
+    // watched more closely than the others: one that hasn't got going (ready
+    // to play, paused or not) within YOUTUBE_START_MS counts as having
+    // failed, and plays in YouTube's own player instead; one that has tells
+    // YouTubeResolver it's working. Watched again from the start for a fresh
+    // address (see lookedUpAgain).
+    LaunchedEffect(media.id, player, resolved) {
+        if (player != MediaTypes.Player.YOUTUBE || resolved == null) return@LaunchedEffect
+        val started = withTimeoutOrNull(YOUTUBE_START_MS.milliseconds) { untilStarted(handleRef, media.id) } != null
+        if (started) {
+            YouTubeResolver.worked()
+        } else {
+            Log.w("CyTubePlayer", "YouTube stream didn't start within ${YOUTUBE_START_MS}ms id=${media.id}")
+            exoOnFailed("YouTube stream didn't start")
+        }
+    }
+
     val waiting = needsResolve && resolved == null
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         ExoSurface(
@@ -904,6 +923,21 @@ private fun Media3Surface(
             error != null -> Message(error!!)
             waiting -> CircularProgressIndicator()
         }
+    }
+}
+
+/** How long a YouTube stream gets to be ready to play: see Media3Surface. */
+private const val YOUTUBE_START_MS = 15_000L
+
+/** Returns once the handle in [handleRef] has [mediaId] loaded and ready to
+ *  play (or playing), looking every quarter of a second. */
+private suspend fun untilStarted(handleRef: Array<NativePlayerHandle?>, mediaId: String) {
+    while (true) {
+        val h = handleRef[0]
+        if (h != null && h.mediaId == mediaId &&
+            (h.exo.playbackState == Player.STATE_READY || h.exo.isPlaying)
+        ) return
+        delay(250.milliseconds)
     }
 }
 

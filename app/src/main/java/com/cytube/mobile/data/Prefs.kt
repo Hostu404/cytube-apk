@@ -62,6 +62,10 @@ data class Settings(
     /** Off by default: leaving the app only floats the video in a window
      *  for people who turn this on in Settings. */
     val pipEnabled: Boolean = false,
+    /** YouTube videos in the app's own player when YouTube lets it have
+     *  them (see YouTubeResolver); off, always in YouTube's embedded player.
+     *  On by default. */
+    val youTubeNative: Boolean = true,
     /** Someone's messages in a row go under their name once, like Discord,
      *  instead of each with its own name and time. Phone only; off by
      *  default. */
@@ -206,6 +210,7 @@ class SettingsStore(private val context: Context) {
             compatMode = CompatMode.parse(p[COMPAT]),
             showEmotes = p[EMOTES] ?: true,
             pipEnabled = p[PIP] ?: false,
+            youTubeNative = p[YOUTUBE_NATIVE] ?: true,
             groupChat = p[GROUP_CHAT] ?: false,
             channelBackgrounds = p[CHANNEL_BACKGROUNDS] ?: true,
             nicoEmotesOnly = p[NICO_EMOTES_ONLY] ?: false,
@@ -232,6 +237,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setCompat(v: CompatMode) = save { it[COMPAT] = v.name }
     suspend fun setEmotes(v: Boolean) = save { it[EMOTES] = v }
     suspend fun setPip(v: Boolean) = save { it[PIP] = v }
+    suspend fun setYouTubeNative(v: Boolean) = save { it[YOUTUBE_NATIVE] = v }
     suspend fun setGroupChat(v: Boolean) = save { it[GROUP_CHAT] = v }
     suspend fun setChannelBackgrounds(v: Boolean) = save { it[CHANNEL_BACKGROUNDS] = v }
     // Emotes only and text only can't both be on: turning one on turns the
@@ -336,6 +342,7 @@ class SettingsStore(private val context: Context) {
         val COMPAT = stringPreferencesKey("compat_mode")
         val EMOTES = booleanPreferencesKey("show_emotes")
         val PIP = booleanPreferencesKey("pip_enabled")
+        val YOUTUBE_NATIVE = booleanPreferencesKey("youtube_native")
         val GROUP_CHAT = booleanPreferencesKey("group_chat")
         val CHANNEL_BACKGROUNDS = booleanPreferencesKey("channel_backgrounds")
         val NICO_EMOTES_ONLY = booleanPreferencesKey("nico_emotes_only")

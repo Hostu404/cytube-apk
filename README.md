@@ -43,13 +43,14 @@ use out of it:
 ### Watching
 
 * Playback stays in sync with the room, with an adjustable sync tolerance. Small drift is corrected by briefly speeding up or slowing down rather than jumping.
-* Native playback for direct files, HLS, Google Drive, Streamable and PeerTube
-* Embedded playback for YouTube, Dailymotion, Vimeo, Odysee and custom embeds (such as 8chan) — the video plays inside the app while chat, playlist and sync stay native
+* Native playback for YouTube, direct files, HLS, Google Drive, Streamable and PeerTube
+* YouTube in the app's own player: it plays alongside music from other apps, goes into picture-in-picture, and has no YouTube ads. Live streams, and any video the app can't get this way or that doesn't start, play in YouTube's own embedded player instead, by themselves. To always use YouTube's own player (and its captions), turn off **YouTube in the app's player** in Settings
+* Embedded playback for Dailymotion, Vimeo, Odysee, custom embeds (such as 8chan) and YouTube's live streams — the video plays inside the app while chat, playlist and sync stay native
 * Compatibility View (the full CyTube page) as a fallback for sources neither can handle, such as Twitch
 * Plays DTS, Dolby Digital and Dolby TrueHD audio (common in film rips) even on devices that can't decode it themselves, using built-in FFmpeg decoders
 * For videos offered in several qualities, picks one your connection can handle, steps down if playback stalls and back up when it can
 * Turn off "stay in sync" to watch your own picks from the playlist without affecting anyone else; it moves on to your next pick when one finishes
-* Subtitles: the **CC** button turns on a video's subtitles and picks between them — a custom manifest's subtitle files, a Google Drive video's, or ones inside the stream (YouTube videos have the CC button in YouTube's own player). They stay off until you turn them on, and stay on for the next video once you have
+* Subtitles: the **CC** button turns on a video's subtitles and picks between them — a custom manifest's subtitle files, a Google Drive video's, or ones inside the stream (YouTube's captions are only in YouTube's own player, when a video plays there). They stay off until you turn them on, and stay on for the next video once you have
 * Fullscreen and mute toggle
 * Lights down (phone): **Lights down** in the ⋮ menu dims everything around the video. Touch the screen to lift them a little for a moment; everything still works while dimmed
 * Background play (phone): leave the app or turn the screen off and what's playing carries on, in the app's own player and in embeds alike (YouTube, 8chan streams and the rest), with no notification. A YouTube embed moves on to the room's next YouTube video in the background too. It lasts as long as Android lets the app run, which on some phones is only a few minutes
@@ -128,6 +129,8 @@ The app also keeps the `ip-session` cookie CyTube gives anyone who opens a chann
 
 Channels can style their page with their own CSS and scripts. The app reads a channel's CSS as plain data, for emote effects, name colours, chat text styles and its background picture, and it never runs a channel's scripts (it only reads them for a background picture or the stylesheets they add). On a phone it also fetches the stylesheets a channel imports or links, and, with **Channel backgrounds** on in Settings (the default), loads the channel's background picture: the same requests the channel's own page makes in a browser. Nothing else the CSS links to is loaded.
 
+To play YouTube in its own player, the app opens a YouTube video's page once in a while (reading only the start of it), as a browser would, and sends the visitor cookies and visitor ID YouTube gives it with its requests for streams, as yt-dlp does. They're anonymous, kept in memory only for the app's own requests to YouTube, and gone when the app closes; YouTube's embedded player keeps its own cookies, as before.
+
 Nothing a channel links to can make the app connect to your own network: videos (and wherever they redirect), PeerTube instances, emotes, stylesheets and embedded players are all refused if they point at your router, a NAS, another device at home, or the phone itself. A proxy your phone is set to use still works wherever it is. This also means a video on a server in your own home network won't play in the app.
 
 The full source code is in this repository for anyone to inspect.
@@ -140,6 +143,7 @@ The full source code is in this repository for anyone to inspect.
 * Some playback synchronisation edge cases remain.
 * Odysee videos need a tap on their play button to start, and don't follow the leader skipping to a new point until you rejoin the channel.
 * If you switch channels very quickly, CyTube may briefly refuse the connection ("Too many connections from your network"); the app waits a few seconds and connects again by itself.
+* YouTube in the app's own player works only as long as YouTube keeps handing out streams the way the app asks for them. When it stops, YouTube videos play in YouTube's own embedded player, as they did before.
 
 The app is actively being developed, so behaviour may change between releases.
 
@@ -175,6 +179,12 @@ Open the project in Android Studio (Quail 2 / 2026.1.2 or newer, for Android Gra
 
 Release builds are signed only if you add a `keystore.properties` file (see `keystore.properties.example`); without one, the project still builds unsigned.
 
+### YouTube in the app's own player
+
+The app asks YouTube's player API for a video's HLS stream the way [yt-dlp](https://github.com/yt-dlp/yt-dlp) does when it can't run YouTube's JavaScript: saying it's one of YouTube's own apps (a "client"). Which client, and the details it sends, come from [`youtube-clients.json`](youtube-clients.json), which the app reads from this repository at most twice a day and keeps a copy of (with the values it was built with as a fallback). The **YouTube clients** workflow keeps that file up to date: once a day it installs the latest yt-dlp, copies the clients yt-dlp currently uses without JavaScript or a token, and commits the file only when they change. If yt-dlp's data isn't as expected, the run fails and leaves the file alone, and GitHub emails you. If yt-dlp has no such client any more, the file turns YouTube in the app's own player off.
+
+To turn it off yourself, set `"enabled"` to `false` in the file on GitHub; phones pick it up within 12 hours, and the workflow leaves it off until you set it back to `true`. Either way, a video that can't be played natively plays in YouTube's embedded player, and after three in a row the app stops trying for an hour. Search Logcat for `CyTubeYouTube` to see why a video fell back.
+
 ---
 
 ## Credits
@@ -196,6 +206,9 @@ not something invented from scratch. It also depends on:
 - [NextLib](https://github.com/anilbeesetti/nextlib) and [FFmpeg](https://ffmpeg.org/) —
   software audio decoders for formats a device can't play itself (DTS,
   Dolby Digital, TrueHD)
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) — how the app asks YouTube for
+  a stream follows yt-dlp, and the YouTube clients workflow copies its
+  current client details
 
 ---
 

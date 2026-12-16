@@ -12,6 +12,7 @@ import coil.request.ImageResult
 import com.cytube.mobile.di.Graph
 import com.cytube.mobile.di.separate
 import com.cytube.mobile.player.BandwidthEstimate
+import com.cytube.mobile.player.YouTubeClients
 import com.cytube.mobile.ui.isTvDevice
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,6 +38,10 @@ class CyTubeApp : Application(), ImageLoaderFactory {
         // Graph.prepareMediaCache).
         Graph.prepareHttp()
         Graph.prepareMediaCache(this)
+        // Who to say the app is when it asks YouTube for a stream: the copy
+        // kept on the phone, and the file on GitHub when that's due (see
+        // YouTubeClients). Also in the background.
+        YouTubeClients.start(this)
     }
 
     override fun newImageLoader(): ImageLoader {

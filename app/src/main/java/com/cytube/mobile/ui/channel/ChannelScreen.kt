@@ -2540,6 +2540,7 @@ private fun backendNote(state: ChannelUiState): String {
     val label = MediaTypes.label(media.type)
     return when (state.player) {
         MediaTypes.Player.NATIVE -> "Playing $label natively."
+        MediaTypes.Player.YOUTUBE -> "Playing $label natively. If it won't play, it switches to YouTube's own player."
         MediaTypes.Player.GDRIVE -> "Playing $label natively via Google Drive."
         MediaTypes.Player.STREAMABLE -> "Playing $label natively via Streamable."
         MediaTypes.Player.PEERTUBE -> "Playing $label natively via PeerTube."

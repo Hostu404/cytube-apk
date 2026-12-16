@@ -27,6 +27,9 @@ object MediaTypes {
     enum class Player {
         /** Media3 on a URL we already have. */
         NATIVE,
+        /** Media3 on the HLS stream YouTubeResolver looks up first; EMBED
+         *  when that doesn't work out (see playerFor). */
+        YOUTUBE,
         /** Media3 on a URL GoogleDriveResolver resolves first. */
         GDRIVE,
         /** Media3 on a URL StreamableResolver resolves first. */
@@ -84,10 +87,19 @@ object MediaTypes {
     fun playerFor(
         type: String,
         hasDirect: Boolean,
-        embedPlayableSrc: String? = null
+        embedPlayableSrc: String? = null,
+        /** MediaFrame.isLivestream: the server says the item has no fixed
+         *  length. A live YouTube stream always plays in YouTube's own
+         *  embedded player, which handles live itself. */
+        isLive: Boolean = false,
+        /** YouTubeResolver.inUse(): whether to try YouTube in the app's own
+         *  player at all (its settings allow it, and it hasn't just failed
+         *  several times running). Otherwise YouTube plays in the embed. */
+        youTubeNative: Boolean = false
     ): Player = when {
         type in PLAYABLE_ID -> Player.NATIVE
         hasDirect -> Player.NATIVE          // cm, gd-with-userscript-metadata
+        type == "yt" && youTubeNative && !isLive -> Player.YOUTUBE
         type == "gd" -> Player.GDRIVE
         type == "sb" -> Player.STREAMABLE
         type == "pt" -> Player.PEERTUBE
@@ -138,7 +150,9 @@ object MediaTypes {
      * page. Checked directly against CyTube's own resolution source
      * (get-info.js and @cytube/mediaquery's provider modules), not assumed:
      *
-     *  - yt (YouTube): what every YouTube item plays through (EMBED).
+     *  - yt (YouTube): live streams, and any video the app's own player
+     *    can't have or play (YOUTUBE: see playerFor and ChannelViewModel.
+     *    reportPlaybackFailure), play through this (EMBED).
      *    youtube.com/embed/ works for anything that made it into a CyTube
      *    playlist in the first place: mediaquery's youtube.js rejects
      *    non-embeddable videos at add-time (video.status.embeddable).

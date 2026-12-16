@@ -11,10 +11,21 @@ class MediaTypesAndEmotesTest {
     @Test fun playerChoice() {
         assertEquals(MediaTypes.Player.NATIVE, MediaTypes.playerFor("fi", hasDirect = false))
         assertEquals(MediaTypes.Player.NATIVE, MediaTypes.playerFor("cm", hasDirect = true))
+        val ytEmbed = "https://www.youtube.com/embed/x"
         assertEquals(
-            "YouTube plays in YouTube's own player",
+            "YouTube in the app's own player when that's in use",
+            MediaTypes.Player.YOUTUBE,
+            MediaTypes.playerFor("yt", hasDirect = false, embedPlayableSrc = ytEmbed, youTubeNative = true)
+        )
+        assertEquals(
+            "otherwise in YouTube's own player",
             MediaTypes.Player.EMBED,
-            MediaTypes.playerFor("yt", hasDirect = false, embedPlayableSrc = "https://www.youtube.com/embed/x")
+            MediaTypes.playerFor("yt", hasDirect = false, embedPlayableSrc = ytEmbed)
+        )
+        assertEquals(
+            "and live always is",
+            MediaTypes.Player.EMBED,
+            MediaTypes.playerFor("yt", hasDirect = false, embedPlayableSrc = ytEmbed, isLive = true, youTubeNative = true)
         )
         assertEquals(MediaTypes.Player.GDRIVE, MediaTypes.playerFor("gd", hasDirect = false))
         assertEquals(MediaTypes.Player.STREAMABLE, MediaTypes.playerFor("sb", hasDirect = false))

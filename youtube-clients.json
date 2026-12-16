@@ -1,0 +1,19 @@
+{
+  "_how": "Who the app says it is when it asks YouTube for a video's stream, tried in order. Kept up to date from yt-dlp by .github/workflows/youtube-clients.yml; the app reads it at most twice a day. To play every YouTube video in YouTube's own player instead, set enabled to false: the workflow leaves it off until you set it back to true. (It turns it off itself, with no clients, when yt-dlp has none the app can use.)",
+  "enabled": true,
+  "from": "yt-dlp 2026.12.12",
+  "clients": [
+    {
+      "name": "VISIONOS",
+      "id": 101,
+      "version": "1.02",
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+      "context": {
+        "deviceMake": "Apple",
+        "deviceModel": "RealityDevice17,1",
+        "osName": "visionOS",
+        "osVersion": "26.5.23O471"
+      }
+    }
+  ]
+}

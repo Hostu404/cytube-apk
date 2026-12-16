@@ -23,6 +23,7 @@ import com.cytube.mobile.player.PlaybackFailures
 import com.cytube.mobile.player.SubtitleOptions
 import com.cytube.mobile.player.PlayerHandle
 import com.cytube.mobile.player.StreamResolvers
+import com.cytube.mobile.player.YouTubeResolver
 import com.cytube.mobile.ui.defaultSyncAccuracy
 import com.cytube.mobile.ui.isTvDevice
 import java.io.IOException
@@ -682,7 +683,19 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                 settingsStore.settings.collect {
                     val wasSyncEnabled = settings.syncEnabled
                     val prevAccuracy = settings.syncAccuracy
+                    val wasYouTubeNative = settings.youTubeNative
                     settings = it
+                    // YouTube's player switched in Settings: a YouTube video
+                    // that's on moves to it there and then, where the room is.
+                    if (it.youTubeNative != wasYouTubeNative) {
+                        val s = _state.value
+                        val m = s.media
+                        if (m != null && m.type == "yt" &&
+                            (s.player == MediaTypes.Player.YOUTUBE || s.player == MediaTypes.Player.EMBED)
+                        ) {
+                            update { st -> st.copy(player = resolvePlayer(m)) }
+                        }
+                    }
                     update { s ->
                         if (it.showEmotes == s.showEmotes && it.pipEnabled == s.pipEnabled &&
                             it.groupChat == s.groupChat &&
@@ -1524,7 +1537,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         val time = roomTimeNow(media.seconds) ?: return
         val next = LookAhead.next(s.playlist, s.currentUid, media.seconds, time, lookedUpUid) ?: return
         lookedUpUid = next.uid
-        val kind = MediaTypes.playerFor(next.type, hasDirect = false)
+        val kind = MediaTypes.playerFor(next.type, hasDirect = false, youTubeNative = youTubeNative())
         if (!StreamResolvers.handles(kind) || StreamResolvers.cached(kind, next.mediaId) != null) return
         viewModelScope.launch { StreamResolvers.resolve(kind, next.mediaId) }
     }
@@ -2051,8 +2064,16 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
     private fun resolvePlayer(media: MediaFrame): MediaTypes.Player =
         when (_state.value.effectiveMode) {
             CompatMode.WEB -> MediaTypes.Player.WEB
-            else -> MediaTypes.playerFor(media.type, media.hasDirect, media.embedPlayableSrc)
+            else -> MediaTypes.playerFor(
+                media.type, media.hasDirect, media.embedPlayableSrc,
+                isLive = media.isLivestream,
+                youTubeNative = youTubeNative()
+            )
         }
+
+    /** Whether to try YouTube in the app's own player: Settings says so (on
+     *  by default), and it's in use at all (see YouTubeResolver.inUse). */
+    private fun youTubeNative(): Boolean = settings.youTubeNative && YouTubeResolver.inUse()
 
     /**
      * Turns a raw player decision into what we actually apply. When the item
@@ -2111,6 +2132,11 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         // would otherwise stay cached for 5-10 minutes, so rejoining or the
         // item coming round again would retry the same dead link.
         if (m != null) StreamResolvers.invalidate(_state.value.player, m.id)
+        // YouTube in the app's own player: counted, so that after a few in a
+        // row it's left alone for a while (see YouTubeResolver.inUse). This
+        // video plays in YouTube's own embedded player below, like any other
+        // that has one.
+        if (_state.value.player == MediaTypes.Player.YOUTUBE) YouTubeResolver.failed()
         if (_state.value.effectiveMode == CompatMode.WEB) return
         if (tryNextSource(m, reason)) return
         val embeddable = m?.embedPlayableSrc
