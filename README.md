@@ -50,7 +50,7 @@ use out of it:
 * Plays DTS, Dolby Digital and Dolby TrueHD audio (common in film rips) even on devices that can't decode it themselves, using built-in FFmpeg decoders
 * For videos offered in several qualities, picks one your connection can handle, steps down if playback stalls and back up when it can
 * Turn off "stay in sync" to watch your own picks from the playlist without affecting anyone else; it moves on to your next pick when one finishes
-* Subtitles: the **CC** button turns on a video's subtitles and picks between them — a custom manifest's subtitle files, a Google Drive video's, or ones inside the stream (YouTube's captions are only in YouTube's own player, when a video plays there). They stay off until you turn them on, and stay on for the next video once you have
+* Subtitles: the **CC** button turns on a video's subtitles and picks between them — a custom manifest's subtitle files, a Google Drive video's, YouTube's captions in your phone's language and English, or ones inside the stream. They stay off until you turn them on, and stay on for the next video once you have
 * Fullscreen and mute toggle
 * Lights down (phone): **Lights down** in the ⋮ menu dims everything around the video. Touch the screen to lift them a little for a moment; everything still works while dimmed
 * Background play (phone): leave the app or turn the screen off and what's playing carries on, in the app's own player and in embeds alike (YouTube, 8chan streams and the rest), with no notification. A YouTube embed moves on to the room's next YouTube video in the background too. It lasts as long as Android lets the app run, which on some phones is only a few minutes

@@ -3,14 +3,17 @@ package com.cytube.mobile.player
 import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.MimeTypes
+import com.cytube.mobile.net.TextTrackSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.URI
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -46,7 +49,19 @@ object YouTubeResolver {
     const val GIVE_UP_AFTER = 3
     const val PAUSE_MS = 60 * 60_000L
 
-    data class Resolved(val url: String, val mimeType: String, val label: String, val client: String)
+    data class Resolved(
+        val url: String,
+        val mimeType: String,
+        val label: String,
+        val client: String,
+        /** The video's captions, for the CC button (see [captionTracks]). */
+        val textTracks: List<TextTrackSource> = emptyList()
+    )
+
+    /** At most this many caption tracks: see [captionTracks]. */
+    private const val MAX_CAPTION_TRACKS = 4
+    private const val PLAYLIST_TIMEOUT_SECONDS = 5L
+    private const val MAX_PLAYLIST_BYTES = 256L * 1024
 
     private val cache = TimedCache<String, Resolved>(ttlMs = 10 * 60 * 1000L, evictAboveSize = 50)
 
@@ -108,7 +123,7 @@ object YouTubeResolver {
             }
             result
                 .onSuccess {
-                    Log.i(TAG, "resolved $id as ${client.name}")
+                    Log.i(TAG, "resolved $id as ${client.name}, ${it.textTracks.size} caption tracks fetched separately")
                     cache.put(id, it)
                     return@withContext Result.success(it)
                 }
@@ -147,8 +162,75 @@ object YouTubeResolver {
             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
             resp.body?.string().orEmpty()
         }
-        return Resolved(hlsUrl(body), MimeTypes.APPLICATION_M3U8, LABEL, client.name)
+        val hls = hlsUrl(body)
+        // Captions never stop the video itself resolving. YouTube's own listed
+        // separately, unless the stream has captions in it, which the player
+        // lists by itself (both, and the CC menu would have each twice).
+        var captions = runCatching { captionTracks(body, Locale.getDefault().language) }
+            .onFailure { Log.w(TAG, "captions skipped for $id: ${it.message}") }
+            .getOrDefault(emptyList())
+        if (captions.isNotEmpty() && streamHasCaptions(http, hls)) {
+            Log.i(TAG, "$id: captions in the stream itself")
+            captions = emptyList()
+        }
+        return Resolved(hls, MimeTypes.APPLICATION_M3U8, LABEL, client.name, captions)
     }
+
+    /**
+     * The video's caption tracks in the player API's answer [body], as the CC button offers them:
+     * ones people wrote before YouTube's automatic ones, and the phone's language ([language])
+     * first within each, so turning CC on picks the likeliest. Only the phone's language and
+     * English (or, with neither, the first couple), [MAX_CAPTION_TRACKS] at most: a popular video
+     * can have dozens. As WebVTT (fmt=vtt, which isn't one of the signed parameters), as the CC
+     * button reads CyTube's own. Ones on a page not YouTube's are left out, and so are ones that
+     * need a token (yt-dlp's test: an "xpe" or "xpv" experiment in the address).
+     */
+    internal fun captionTracks(body: String, language: String): List<TextTrackSource> {
+        val list = JSONObject(body).optJSONObject("captions")
+            ?.optJSONObject("playerCaptionsTracklistRenderer")
+            ?.optJSONArray("captionTracks") ?: return emptyList()
+        class Track(val url: String, val language: String, val auto: Boolean)
+        val usable = (0 until list.length()).mapNotNull { i ->
+            val t = list.optJSONObject(i) ?: return@mapNotNull null
+            val base = t.optString("baseUrl").toHttpUrlOrNull() ?: return@mapNotNull null
+            if (!base.isHttps || !(base.host == "youtube.com" || base.host.endsWith(".youtube.com"))) return@mapNotNull null
+            val experiments = base.queryParameterValues("exp").flatMap { it.orEmpty().split(',') }
+            if ("xpe" in experiments || "xpv" in experiments) return@mapNotNull null
+            val code = t.optString("languageCode")
+            if (code.isBlank()) return@mapNotNull null
+            Track(base.newBuilder().setQueryParameter("fmt", "vtt").build().toString(), code, t.optString("kind") == "asr")
+        }
+            .distinctBy { it.language to it.auto }
+            .sortedWith(compareBy<Track> { it.auto }.thenBy { primary(it.language) != language })
+        val wanted = usable.filter { primary(it.language) == language || primary(it.language) == "en" }
+            .ifEmpty { usable.take(2) }
+            .take(MAX_CAPTION_TRACKS)
+        return wanted.map { t ->
+            val name = Locale.forLanguageTag(t.language).getDisplayName(Locale.getDefault())
+                .ifBlank { t.language }
+                .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+            TextTrackSource(
+                url = t.url,
+                contentType = "text/vtt",
+                name = if (t.auto) "$name (auto-generated)" else name,
+                isDefault = false
+            )
+        }
+    }
+
+    private fun primary(tag: String): String = Locale.forLanguageTag(tag).language
+
+    /** Whether the HLS playlist at [url] has captions of its own; false if it can't be had (the
+     *  player will say why, if it can't have it either). */
+    private fun streamHasCaptions(http: OkHttpClient, url: String): Boolean = runCatching {
+        val call = http.newCall(Request.Builder().url(url).build())
+        call.timeout().timeout(PLAYLIST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        call.execute().use { r -> r.isSuccessful && hasCaptions(r.peekBody(MAX_PLAYLIST_BYTES).string()) }
+    }.getOrDefault(false)
+
+    /** Whether an HLS playlist lists captions (subtitles, or captions inside the video). */
+    internal fun hasCaptions(playlist: String): Boolean =
+        playlist.contains("TYPE=SUBTITLES") || playlist.contains("TYPE=CLOSED-CAPTIONS")
 
     /** What the player API is sent: as yt-dlp sends it, for [client]. */
     internal fun requestBody(client: YouTubeClient, id: String): String {

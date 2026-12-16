@@ -1,0 +1,50 @@
+# Keeps youtube-clients.json up to date with the latest yt-dlp: who the app
+# says it is when it asks YouTube for a video's stream (see YouTubeClients in
+# the app, which reads the file from here at most twice a day). Runs once a
+# day, and commits only when the clients change, with [skip ci] so the tests
+# don't run for it. If yt-dlp's data isn't as expected, the run fails and the
+# file is left as it was; GitHub emails you about a failed run. Can also be run
+# by hand from the Actions tab (YouTube clients → Run workflow).
+
+name: YouTube clients
+
+on:
+  schedule:
+    - cron: "43 4 * * *"   # 04:43 UTC every day
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to commit youtube-clients.json
+
+concurrency:
+  group: youtube-clients
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+
+      - name: Latest yt-dlp
+        run: python -m pip install --quiet --upgrade yt-dlp
+
+      - name: Write youtube-clients.json
+        run: python .github/scripts/youtube_clients.py youtube-clients.json
+
+      - name: Commit it if it changed
+        run: |
+          git add youtube-clients.json
+          if git diff --cached --quiet; then
+            echo "No change."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update YouTube clients from yt-dlp [skip ci]"
+          git pull --rebase --quiet
+          git push

@@ -65,6 +65,49 @@ class YouTubeResolverTest {
             body.getJSONObject("playbackContext").getJSONObject("contentPlaybackContext").getString("html5Preference"))
     }
 
+    private fun withCaptions(vararg tracks: JSONObject) = JSONObject(answer())
+        .put("captions", JSONObject().put("playerCaptionsTracklistRenderer",
+            JSONObject().put("captionTracks", org.json.JSONArray(tracks.toList()))))
+        .toString()
+
+    private fun track(lang: String, auto: Boolean = false, extra: String = "") = JSONObject()
+        .put("baseUrl", "https://www.youtube.com/api/timedtext?v=dQw4w9WgXcQ&lang=$lang&sig=AB12&fmt=srv3$extra")
+        .put("languageCode", lang)
+        .apply { if (auto) put("kind", "asr") }
+
+    @Test fun offersCaptionsInThePhonesLanguageAndEnglish() {
+        val saved = java.util.Locale.getDefault()
+        java.util.Locale.setDefault(java.util.Locale.ENGLISH)
+        try {
+            val body = withCaptions(
+                track("de", auto = true), track("fr"), track("en", auto = true), track("en"),
+                track("es", extra = "&exp=xpe"),                                   // needs a token
+                JSONObject().put("baseUrl", "https://evil.example.com/timedtext?lang=fr").put("languageCode", "fr")
+            )
+            val english = YouTubeResolver.captionTracks(body, "en")
+            assertEquals(listOf("English", "English (auto-generated)"), english.map { it.name })
+            assertTrue(english.all { it.contentType == "text/vtt" && it.url.contains("fmt=vtt") && !it.url.contains("srv3") })
+            assertTrue(english.all { it.url.startsWith("https://www.youtube.com/api/timedtext?") && !it.isDefault })
+
+            val french = YouTubeResolver.captionTracks(body, "fr")
+            assertEquals("the phone's language first, written before automatic",
+                listOf("French", "English", "English (auto-generated)"), french.map { it.name })
+
+            val spanish = YouTubeResolver.captionTracks(withCaptions(track("es", extra = "&exp=xpe"), track("de"), track("ja"), track("ko")), "es")
+            assertEquals("neither: the first couple", listOf("German", "Japanese"), spanish.map { it.name })
+
+            assertTrue(YouTubeResolver.captionTracks(answer(), "en").isEmpty())
+        } finally {
+            java.util.Locale.setDefault(saved)
+        }
+    }
+
+    @Test fun knowsWhenTheStreamHasCaptionsOfItsOwn() {
+        assertTrue(YouTubeResolver.hasCaptions("#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",URI=\"x\"\n"))
+        assertTrue(YouTubeResolver.hasCaptions("#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",INSTREAM-ID=\"CC1\""))
+        assertFalse(YouTubeResolver.hasCaptions("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,CLOSED-CAPTIONS=NONE\nindex.m3u8\n"))
+    }
+
     @Test fun refusesABadVideoIdWithoutAsking() = runBlocking {
         val result = YouTubeResolver.resolve(OkHttpClient(), "not a video id")
         assertTrue(result.isFailure)

@@ -14,7 +14,7 @@ data class ResolvedStream(
      *  the on-disk media cache keeps different encodes of the same video
      *  apart — see NativePlayerHandle.loadUrl. */
     val variant: String = "",
-    /** Subtitles the resolver found with the stream (none of today's do). */
+    /** Subtitles the resolver found with the stream (YouTube's captions). */
     val textTracks: List<TextTrackSource> = emptyList()
 )
 
@@ -30,7 +30,7 @@ object StreamResolvers {
 
     /** A fresh cached stream for [id], without any network work. */
     fun cached(player: MediaTypes.Player, id: String): ResolvedStream? = when (player) {
-        MediaTypes.Player.YOUTUBE -> YouTubeResolver.cached(id)?.let { ResolvedStream(it.url, it.mimeType, variant = it.label) }
+        MediaTypes.Player.YOUTUBE -> YouTubeResolver.cached(id)?.let(::youTubeStream)
         MediaTypes.Player.GDRIVE -> GoogleDriveResolver.cached(id)?.let { driveStream(it) }
         MediaTypes.Player.STREAMABLE -> StreamableResolver.cached(id)?.let { ResolvedStream(it.url, it.mimeType, variant = it.label) }
         MediaTypes.Player.PEERTUBE -> PeerTubeResolver.cached(id)?.let { ResolvedStream(it.url, it.mimeType, variant = it.label) }
@@ -53,7 +53,7 @@ object StreamResolvers {
     }
 
     private suspend fun lookUp(player: MediaTypes.Player, id: String): Result<ResolvedStream> = when (player) {
-        MediaTypes.Player.YOUTUBE -> YouTubeResolver.resolve(Graph.http, id).map { ResolvedStream(it.url, it.mimeType, variant = it.label) }
+        MediaTypes.Player.YOUTUBE -> YouTubeResolver.resolve(Graph.http, id).map(::youTubeStream)
         MediaTypes.Player.GDRIVE -> GoogleDriveResolver.resolve(Graph.http, id).map { driveStream(it) }
         MediaTypes.Player.STREAMABLE -> StreamableResolver.resolve(Graph.http, id).map { ResolvedStream(it.url, it.mimeType, variant = it.label) }
         MediaTypes.Player.PEERTUBE -> PeerTubeResolver.resolve(Graph.http, id).map { ResolvedStream(it.url, it.mimeType, variant = it.label) }
@@ -83,6 +83,9 @@ object StreamResolvers {
         MediaTypes.Player.PEERTUBE -> "PeerTube"
         else -> player.name
     }
+
+    private fun youTubeStream(it: YouTubeResolver.Resolved) =
+        ResolvedStream(it.url, it.mimeType, variant = it.label, textTracks = it.textTracks)
 
     private fun driveStream(it: GoogleDriveResolver.Resolved) =
         ResolvedStream(it.url, it.mimeType, GoogleDriveResolver.STREAM_HEADERS, it.label)
