@@ -8,12 +8,11 @@
 -dontwarn io.socket.**
 
 # ---- OkHttp / okio ----
-# Both ship their own consumer rules inside their jars, which AGP merges in
-# automatically — these are kept explicit anyway, as a safety net.
+# Both ship their own rules inside their jars, which AGP merges in. OkHttp's
+# keeps the one class it finds by name (for its list of public suffixes), so
+# the rest of it is shrunk like any other code.
 -dontwarn okhttp3.**
 -dontwarn okio.**
--keep class okhttp3.** { *; }
--keep interface okhttp3.** { *; }
 
 # ---- Jsoup (chat/MOTD/poll HTML handling) ----
 -dontwarn org.jsoup.**

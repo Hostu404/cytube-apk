@@ -4,7 +4,7 @@ import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Settings' "Nico chat: emotes only": a flying comment keeps just its emotes. */
+/** Settings' Nico chat "Emotes only": a flying comment keeps just its emotes. */
 class NicoEmotesOnlyTest {
 
     private fun emote(code: String) =

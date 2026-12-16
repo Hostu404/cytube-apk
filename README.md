@@ -44,7 +44,7 @@ use out of it:
 
 * Playback stays in sync with the room, with an adjustable sync tolerance. Small drift is corrected by briefly speeding up or slowing down rather than jumping.
 * Native playback for YouTube, direct files, HLS, Google Drive, Streamable and PeerTube
-* YouTube in the app's own player: it plays alongside music from other apps, goes into picture-in-picture, and has no YouTube ads. Live streams, and any video the app can't get this way or that doesn't start, play in YouTube's own embedded player instead, by themselves. To always use YouTube's own player (and its captions), turn off **YouTube in the app's player** in Settings
+* YouTube in the app's own player: it goes into picture-in-picture and has no YouTube ads. Live streams, and any video the app can't get this way or that doesn't start, play in YouTube's own embedded player instead, by themselves. To always use YouTube's own player, turn off **Use native player for YouTube** in Settings
 * Embedded playback for Dailymotion, Vimeo, Odysee, custom embeds (such as 8chan) and YouTube's live streams — the video plays inside the app while chat, playlist and sync stay native
 * Compatibility View (the full CyTube page) as a fallback for sources neither can handle, such as Twitch
 * Plays DTS, Dolby Digital and Dolby TrueHD audio (common in film rips) even on devices that can't decode it themselves, using built-in FFmpeg decoders
@@ -63,11 +63,11 @@ use out of it:
 * Ignore: the block symbol by a name in the user list hides that person's chat and private messages, including what they've already said. Only you can tell. Unignore them there, or under **Ignored users** in Settings (phone)
 * Tap an emote in chat to reuse it
 * Channel emote effects: on channels that set them up, modifiers like `/reverse`, `/rainbow` or `/overlay` flip, tint, stack and animate the emote after them, in chat and the Niconico overlay, as on the website
-* Niconico-style chat overlay across the video: pick **Nico** from the chat button in the top bar. **Nico chat: emotes only** in Settings flies just the emotes, **Nico chat: text only** just the text, and **Nico emote opacity** makes the flying emotes see-through (10–100%)
+* Niconico-style chat overlay across the video: pick **Nico** from the chat button in the top bar. In Settings under **Nico chat**, **Emotes only** flies just the emotes, **Text only** just the text, and **Emote opacity** makes the flying emotes see-through (10–100%)
 
 ### Hybrid chat
 
-The channel's chat over fullscreen video, down one side, and fully usable: scroll back, type, use emotes and private messages. On a phone, pick **Hybrid** from the chat button in the top bar, and it shows whenever the video is fullscreen. On a TV, turn on **Hybrid chat** in Settings (see Android TV below).
+The channel's chat over fullscreen video, down one side, and fully usable: scroll back, type, use emotes and private messages. On a phone, pick **Hybrid** from the chat button in the top bar, and it shows whenever the video is fullscreen. On a TV, turn on **Show hybrid chat** in Settings (see Android TV below).
 
 * Names and messages on one line with a soft shadow, so plenty of messages fit
 * While it's up, the video itself can't be touched: a tap brings up the fullscreen controls (exit, the title, **Hide chat** and the message box) or puts them away, and Niconico comments don't fly
@@ -76,12 +76,12 @@ The channel's chat over fullscreen video, down one side, and fully usable: scrol
 * **Hide chat** (or Back) puts it away and gives you the player back. **Show chat** brings it back with a count of what you missed, lit up blue if someone mentioned you and saying PM if a private message came
 * The message box tucks itself away after 6 seconds with nothing typed. With a physical keyboard, just start typing and it goes into the message box
 * Links show as plain text, so a stray tap can't open one
-* Settings: **Hybrid chat side** (left by default), **Hybrid chat opacity** (20–100%) and **Hybrid chat text size** (80–200%; emotes grow with the text)
+* In Settings under **Hybrid chat**: **Side** (left by default), **Opacity** (20–100%) and **Text size** (80–200%; emotes grow with the text)
 
 ### Channels
 
 * Browse and join channels, with favorites and recently joined
-* Add videos to the playlist from a link (phone), with **Play next** if the channel allows it. Links from your phone's share sheet work as they are: YouTube mobile, Shorts and youtu.be links, links pasted with a title around them, and short links like t.co
+* Add videos to the playlist from a link (phone), with **Play next** if the channel allows it. Links from your phone's share sheet work as they are: YouTube mobile, Shorts and `youtu.be` links, links pasted with a title around them, and short links like `t.co`
 * Vote in polls; results stay visible after a poll closes
 * User list, channel notice, password-protected channels and guest access
 * The user list shows names in the channel's own rank colours
@@ -94,7 +94,7 @@ The channel's chat over fullscreen video, down one side, and fully usable: scrol
 Works with a TV remote's D-pad. From the video, press **Down**:
 
 * With "stay in sync" **on** (Settings), Down opens a full-screen chat view. When the video has subtitles, press **Left** from the Niconico square to reach the **CC** button. Press **Up** or **Back** to return to the video.
-* With **Hybrid chat** on as well (Settings, off by default), chat runs down one side of the video instead, and Down goes to its message box: **OK** opens the keyboard, **Left** reaches **CC** when the video has subtitles, and **Up** or **Back** returns to the video. **Back** on the video hides chat, leaving **↓ Show chat** with what's come in (blue for a mention, PM for a private message); **Down** brings it back, and **Back** again leaves the channel.
+* With **Show hybrid chat** on as well (Settings, off by default), chat runs down one side of the video instead, and Down goes to its message box: **OK** opens the keyboard, **Left** reaches **CC** when the video has subtitles, and **Up** or **Back** returns to the video. **Back** on the video hides chat, leaving **↓ Show chat** with what's come in (blue for a mention, PM for a private message); **Down** brings it back, and **Back** again leaves the channel.
 * With "stay in sync" **off**, the video is yours to control: **OK** plays and pauses, **Left** and **Right** skip back and forward 10 seconds (hold to keep going), and the remote's own play/pause, rewind and fast-forward buttons work too. A bar along the bottom shows where you are. Down opens a full-screen playlist for picking your own videos (chat isn't available in this mode): it opens on what's playing, **OK** plays an item and takes you back to the video, and the search box at the top only brings up the keyboard when you press **OK** on it. **Back** returns to the video.
 
 Adding videos and sending private messages are phone-only.
@@ -167,7 +167,7 @@ Screenshots or logs are useful when available.
 
 The project is split into separate parts for the CyTube connection, playback, chat and the app's UI.
 
-Built with Kotlin 2.4, Jetpack Compose (BOM 2026.09) and Media3 1.11, on Android Gradle plugin 9.3 and Gradle 9.6, compiling against API 37. Every library and its version is listed in [`gradle/libs.versions.toml`](gradle/libs.versions.toml).
+Built with Kotlin 2.4, Jetpack Compose (BOM 2026.09) and Media3 1.11, on Android Gradle plugin 9.4 and Gradle 9.9, compiling against API 37. Every library and its version is listed in [`gradle/libs.versions.toml`](gradle/libs.versions.toml).
 
 ### Build from source
 
@@ -175,7 +175,7 @@ Built with Kotlin 2.4, Jetpack Compose (BOM 2026.09) and Media3 1.11, on Android
 git clone https://github.com/Hostu404/CyTube-APK.git
 ```
 
-Open the project in Android Studio (Quail 2 / 2026.1.2 or newer, for Android Gradle plugin 9.3) and let Gradle sync, or build from the command line with `./gradlew assembleRelease` (`.\gradlew assembleRelease` on Windows). Building needs JDK 17 or newer and the Android SDK platform for API 37. The build itself runs on JDK 17: if that machine has only a newer one, Gradle downloads a JDK 17 the first time (into its own folder, `~/.gradle/jdks`).
+Open the project in an Android Studio that supports Android Gradle plugin 9.4 and let Gradle sync, or build from the command line with `./gradlew assembleRelease` (`.\gradlew assembleRelease` on Windows). Building needs JDK 17 or newer and the Android SDK platform for API 37. The build itself runs on JDK 17: if that machine has only a newer one, Gradle downloads a JDK 17 the first time (into its own folder, `~/.gradle/jdks`).
 
 Release builds are signed only if you add a `keystore.properties` file (see `keystore.properties.example`); without one, the project still builds unsigned.
 

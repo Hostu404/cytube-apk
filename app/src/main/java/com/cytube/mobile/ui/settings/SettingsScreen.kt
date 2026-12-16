@@ -65,8 +65,9 @@ fun SettingsScreen(
     // Every other setting works the same on TV as on phone; these are the
     // explicit exceptions, hidden here: Appearance (the TV screens keep
     // their own dark palette — see MainActivity — and Prince is
-    // phone only), PiP (no home-screen window to float into), grouped chat
-    // messages, the ignored users list and the Support links.
+    // phone only), PiP (no home-screen window to float into), lights down,
+    // grouped chat messages, message recall, the ignored users list and the
+    // Support links.
     val isTv = remember { isTvDevice(context) }
     var settings by remember { mutableStateOf(Settings(syncAccuracy = defaultSyncAccuracy(context))) }
 
@@ -111,63 +112,167 @@ fun SettingsScreen(
                     }
                 }
 
+                SwitchRow(
+                    title = "Channel backgrounds",
+                    subtitle = "Show a channel's background picture.",
+                    checked = settings.channelBackgrounds
+                ) { scope.launch { store.setChannelBackgrounds(it) } }
+
                 // Prince in the home search bar (see Prince), on whichever
                 // theme is picked above.
                 SwitchRow(title = "cot", checked = settings.cot) {
                     scope.launch { store.setCot(it) }
                 }
-
-                SwitchRow(
-                    title = "Channel backgrounds",
-                    subtitle = "Shows a channel's own background picture behind the top of its page.",
-                    checked = settings.channelBackgrounds
-                ) { scope.launch { store.setChannelBackgrounds(it) } }
             }
 
             MaSectionLabel("Playback")
 
             SwitchRow(
                 title = "Stay in sync",
-                subtitle = "Follow the channel's clock. Turn off to watch at your own pace.",
+                subtitle = "Play along with everyone. Off: watch at your own pace.",
                 checked = settings.syncEnabled
             ) { scope.launch { store.setSync(it) } }
 
             SliderRow(
                 label = { "Sync tolerance: ${it.roundToInt()}s" },
-                subtitle = "How far the player may drift before it's corrected — by briefly " +
-                    "speeding up or slowing down, or a seek if it's far out. Lower is " +
-                    "tighter but corrects more often on a slow connection.",
+                subtitle = "How far the video can drift before it's corrected.",
                 value = settings.syncAccuracy.toFloat(),
                 range = 1f..10f,
                 steps = 8
             ) { scope.launch { store.setAccuracy(it.toDouble()) } }
 
             SwitchRow(
-                title = "YouTube in the app's player",
+                title = "Use native player for YouTube",
                 subtitle = if (isTv) {
-                    "Play YouTube videos in the app's own player, without YouTube's ads. " +
-                        "Turn off to use YouTube's player, with its captions."
+                    "No ads. Off: YouTube's own player."
                 } else {
-                    "Play YouTube videos in the app's own player: alongside music from other " +
-                        "apps, in picture-in-picture and without YouTube's ads. Turn off to use " +
-                        "YouTube's player, with its captions."
+                    "No ads, with picture-in-picture. Off: YouTube's own player."
                 },
                 checked = settings.youTubeNative
             ) { scope.launch { store.setYouTubeNative(it) } }
 
+            // Picture-in-picture and lights down are phone only.
             if (!isTv) {
                 SwitchRow(
                     title = "Picture-in-picture",
-                    subtitle = "Keep the video playing in a small floating window when " +
-                        "you leave the app. Off by default — turn it on to try it out.",
+                    subtitle = "Keep the video in a small window when you leave the app.",
                     checked = settings.pipEnabled
                 ) { scope.launch { store.setPip(it) } }
+                SliderRow(
+                    label = { "Lights down: ${(it * 100).roundToInt()}% dark" },
+                    value = settings.lightsDownDim,
+                    range = LIGHTS_DOWN_DIM_RANGE,
+                    steps = 9                                      // 50%, 55% … 100%
+                ) { scope.launch { store.setLightsDownDim(it) } }
+            }
+
+            MaSectionLabel("Chat")
+
+            SwitchRow(
+                title = "Show emotes",
+                subtitle = "Show emotes as pictures, not names.",
+                checked = settings.showEmotes
+            ) { scope.launch { store.setEmotes(it) } }
+
+            if (!isTv) {
+                SwitchRow(
+                    title = "Group messages",
+                    subtitle = "Messages in a row from one person go under one name.",
+                    checked = settings.groupChat
+                ) { scope.launch { store.setGroupChat(it) } }
+                SwitchRow(
+                    title = "Message recall",
+                    subtitle = "Up arrow in an empty message box brings back your last 4 messages.",
+                    checked = settings.messageRecall
+                ) { scope.launch { store.setMessageRecall(it) } }
+            }
+
+            // The comments flying over the video (Nico, from a channel's chat
+            // button).
+            MaSectionLabel("Nico chat")
+
+            // Need emotes shown at all, so they're only offered while they
+            // are. One or the other: turning either on turns the other off
+            // (SettingsStore), as in CyTube Plus.
+            if (settings.showEmotes) {
+                SwitchRow(
+                    title = "Emotes only",
+                    subtitle = "Only emotes fly. Messages without any don't.",
+                    checked = settings.nicoEmotesOnly
+                ) { scope.launch { store.setNicoEmotesOnly(it) } }
+                SwitchRow(
+                    title = "Text only",
+                    subtitle = "Only text flies. Messages that are just emotes don't.",
+                    checked = settings.nicoTextOnly
+                ) { scope.launch { store.setNicoTextOnly(it) } }
+            }
+
+            SliderRow(
+                label = { "Speed: ${java.math.BigDecimal(it.toDouble()).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()}×" },
+                value = settings.nicoSpeed,
+                range = NICO_SPEED_RANGE,
+                steps = 5                                          // 0.5, 0.75 … 2
+            ) { scope.launch { store.setNicoSpeed(it) } }
+
+            // How see-through the flying emotes are. Greyed out with text
+            // only on, which flies none.
+            if (settings.showEmotes) {
+                SliderRow(
+                    label = { "Emote opacity: ${(it * 100).roundToInt()}%" },
+                    value = settings.nicoEmoteOpacity,
+                    range = NICO_EMOTE_OPACITY_RANGE,
+                    steps = 17,                                    // 10%, 15% … 100%
+                    enabled = !settings.nicoTextOnly
+                ) { scope.launch { store.setNicoEmoteOpacity(it) } }
+            }
+
+            // Hybrid chat: on a phone, turned on in a channel (the chat button's
+            // Hybrid, in its top bar), in fullscreen; on TV, from here, for
+            // every channel, its own settings showing once it's on.
+            MaSectionLabel("Hybrid chat")
+
+            if (isTv) {
+                SwitchRow(
+                    title = "Show hybrid chat",
+                    subtitle = "Chat beside the video while in sync. ↓ to type, Back to hide.",
+                    checked = settings.hybridChatTv
+                ) { scope.launch { store.setHybridChatTv(it) } }
+            }
+            if (!isTv || settings.hybridChatTv) {
+                HybridChatSideRow(right = settings.hybridChatRight) {
+                    scope.launch { store.setHybridChatRight(it) }
+                }
+                SliderRow(
+                    label = { "Opacity: ${(it * 100).roundToInt()}%" },
+                    value = settings.hybridChatOpacity,
+                    range = HYBRID_CHAT_OPACITY_RANGE,
+                    steps = 15                                     // 20%, 25% … 100%
+                ) { scope.launch { store.setHybridChatOpacity(it) } }
+                SliderRow(
+                    label = {
+                        val percent = (it * 100).roundToInt()
+                        if (percent == 100) "Text size: Normal" else "Text size: $percent%"
+                    },
+                    value = settings.hybridChatTextSize,
+                    range = HYBRID_CHAT_TEXT_SIZE_RANGE,
+                    steps = 11                                     // 80%, 90% … 200%
+                ) { scope.launch { store.setHybridChatTextSize(it) } }
+                SwitchRow(
+                    title = "Fade old messages",
+                    // TV's hybrid chat isn't scrolled.
+                    subtitle = if (isTv) {
+                        "Messages fade after 15 seconds."
+                    } else {
+                        "Messages fade after 15 seconds. Scroll to bring them back."
+                    },
+                    checked = settings.hybridChatDims
+                ) { scope.launch { store.setHybridChatDims(it) } }
             }
 
             MaSectionLabel("Compatibility")
 
             Text(
-                "Default mode for channels you have not set individually.",
+                "Default for channels you haven't set yourself.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = Ma.MarginStart, end = Ma.MarginEnd, bottom = 8.dp)
@@ -185,115 +290,6 @@ fun SettingsScreen(
                 }
             }
 
-            MaSectionLabel("Chat")
-
-            SwitchRow(
-                title = "Show emotes",
-                subtitle = "Render channel emotes inline instead of their names.",
-                checked = settings.showEmotes
-            ) { scope.launch { store.setEmotes(it) } }
-
-            // Need emotes shown at all, so they're only offered while they
-            // are. One or the other: turning either on turns the other off
-            // (SettingsStore), as in CyTube Plus.
-            if (settings.showEmotes) {
-                SwitchRow(
-                    title = "Nico chat: emotes only",
-                    subtitle = "Comments flying over the video show just their emotes. " +
-                        "Messages without any don't fly.",
-                    checked = settings.nicoEmotesOnly
-                ) { scope.launch { store.setNicoEmotesOnly(it) } }
-                SwitchRow(
-                    title = "Nico chat: text only",
-                    subtitle = "Comments flying over the video show just their text. " +
-                        "Messages that are only emotes don't fly.",
-                    checked = settings.nicoTextOnly
-                ) { scope.launch { store.setNicoTextOnly(it) } }
-            }
-
-            SliderRow(
-                label = { "Nico speed: ${java.math.BigDecimal(it.toDouble()).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()}×" },
-                value = settings.nicoSpeed,
-                range = NICO_SPEED_RANGE,
-                steps = 5                                          // 0.5, 0.75 … 2
-            ) { scope.launch { store.setNicoSpeed(it) } }
-
-            // How see-through the flying emotes are. Greyed out with text
-            // only on, which flies none.
-            if (settings.showEmotes) {
-                SliderRow(
-                    label = { "Nico emote opacity: ${(it * 100).roundToInt()}%" },
-                    value = settings.nicoEmoteOpacity,
-                    range = NICO_EMOTE_OPACITY_RANGE,
-                    steps = 17,                                    // 10%, 15% … 100%
-                    enabled = !settings.nicoTextOnly
-                ) { scope.launch { store.setNicoEmoteOpacity(it) } }
-            }
-
-            // Hybrid chat: on a phone, turned on in a channel (the chat button's
-            // Hybrid, in its top bar), in fullscreen; on TV, from here, for
-            // every channel, its own settings showing once it's on.
-            if (isTv) {
-                SwitchRow(
-                    title = "Hybrid chat",
-                    subtitle = "Chat down one side of the video, while in sync. ↓ to write a message, Back to hide it.",
-                    checked = settings.hybridChatTv
-                ) { scope.launch { store.setHybridChatTv(it) } }
-            }
-            if (!isTv || settings.hybridChatTv) {
-                HybridChatSideRow(right = settings.hybridChatRight) {
-                    scope.launch { store.setHybridChatRight(it) }
-                }
-                SliderRow(
-                    label = { "Hybrid chat opacity: ${(it * 100).roundToInt()}%" },
-                    value = settings.hybridChatOpacity,
-                    range = HYBRID_CHAT_OPACITY_RANGE,
-                    steps = 15                                     // 20%, 25% … 100%
-                ) { scope.launch { store.setHybridChatOpacity(it) } }
-                SliderRow(
-                    label = {
-                        val percent = (it * 100).roundToInt()
-                        if (percent == 100) "Hybrid chat text size: Normal" else "Hybrid chat text size: $percent%"
-                    },
-                    value = settings.hybridChatTextSize,
-                    range = HYBRID_CHAT_TEXT_SIZE_RANGE,
-                    steps = 11                                     // 80%, 90% … 200%
-                ) { scope.launch { store.setHybridChatTextSize(it) } }
-                SwitchRow(
-                    title = "Fade old messages",
-                    // TV's hybrid chat isn't scrolled.
-                    subtitle = if (isTv) {
-                        "Hybrid chat: each message fades 15 seconds after it comes in."
-                    } else {
-                        "Hybrid chat: each message fades 15 seconds after it comes in. Scroll the chat to bring them back."
-                    },
-                    checked = settings.hybridChatDims
-                ) { scope.launch { store.setHybridChatDims(it) } }
-            }
-
-            // Lights down is phone only.
-            if (!isTv) {
-                SliderRow(
-                    label = { "Lights down: ${(it * 100).roundToInt()}% dark" },
-                    value = settings.lightsDownDim,
-                    range = LIGHTS_DOWN_DIM_RANGE,
-                    steps = 9                                      // 50%, 55% … 100%
-                ) { scope.launch { store.setLightsDownDim(it) } }
-            }
-
-            if (!isTv) {
-                SwitchRow(
-                    title = "Group messages",
-                    subtitle = "Groups each user's chat messages together under their name.",
-                    checked = settings.groupChat
-                ) { scope.launch { store.setGroupChat(it) } }
-                SwitchRow(
-                    title = "Message recall",
-                    subtitle = "An up arrow in the empty message box brings back the last four messages you sent there.",
-                    checked = settings.messageRecall
-                ) { scope.launch { store.setMessageRecall(it) } }
-            }
-
             if (!isTv) {
                 MaSectionLabel("Ignored users")
 
@@ -301,8 +297,7 @@ fun SettingsScreen(
                 // someone who's no longer in any channel can be let back in.
                 Text(
                     if (ignoredUsers.isEmpty()) "Nobody yet."
-                    else "Their chat and private messages are hidden, in every channel. " +
-                        "Only you can tell.",
+                    else "Their messages and PMs are hidden in every channel. Only you can tell.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = Ma.MarginStart, end = Ma.MarginEnd, bottom = 8.dp)
@@ -388,7 +383,7 @@ private fun HybridChatSideRow(right: Boolean, onChange: (Boolean) -> Unit) {
             .padding(start = Ma.MarginStart, end = Ma.MarginEnd - 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("Hybrid chat side", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Text("Side", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         SideChoice("Left", selected = !right) { onChange(false) }
         SideChoice("Right", selected = right) { onChange(true) }
     }

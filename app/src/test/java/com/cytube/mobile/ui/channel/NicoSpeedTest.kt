@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Settings' Nico speed scales how long a comment takes to cross, longer comments still faster. */
+/** Settings' Nico chat "Speed" scales how long a comment takes to cross, longer comments still faster. */
 class NicoSpeedTest {
     @Test fun normalSpeedIsTheWebsites() {
         assertEquals(nekoDurationMs(1_000f), nekoDurationMs(1_000f, 1f))

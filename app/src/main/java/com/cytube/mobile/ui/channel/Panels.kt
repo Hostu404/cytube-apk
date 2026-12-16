@@ -1241,16 +1241,16 @@ fun NekoChatOverlay(
     emotes: EmoteSet,
     state: NekoOverlayState,
     modifier: Modifier = Modifier,
-    /** Settings' "Nico chat: emotes only": each comment flies just its
+    /** Settings' Nico chat "Emotes only": each comment flies just its
      *  emotes, and one with none doesn't fly. */
     emotesOnly: Boolean = false,
-    /** Settings' "Nico chat: text only": each comment flies just its text,
+    /** Settings' Nico chat "Text only": each comment flies just its text,
      *  and one that's only emotes doesn't fly. Never on with [emotesOnly]. */
     textOnly: Boolean = false,
-    /** Settings' "Nico emote opacity": how solid the comments' emotes are,
+    /** Settings' Nico chat "Emote opacity": how solid the comments' emotes are,
      *  0.1 to 1. The text is always solid. */
     emoteOpacity: Float = 1f,
-    /** Settings' "Nico speed": 2 crosses in half the time, 0.5 in twice. */
+    /** Settings' Nico chat "Speed": 2 crosses in half the time, 0.5 in twice. */
     speed: Float = 1f,
     /** Spoilers shown rather than hidden: on TV, as its chat shows them.
      *  Must match how each message was drawn ahead as it arrived (see

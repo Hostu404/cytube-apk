@@ -13,8 +13,8 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Settings' "Nico chat: text only": a flying comment keeps just its text
- *  (as CyTube Plus's "Text only"), and "Nico emote opacity". */
+/** Settings' Nico chat "Text only": a flying comment keeps just its text
+ *  (as CyTube Plus's "Text only"), and its "Emote opacity". */
 class NicoTextOnlyTest {
 
     private fun emote(code: String) =

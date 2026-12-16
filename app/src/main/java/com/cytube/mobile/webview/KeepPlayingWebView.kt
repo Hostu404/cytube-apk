@@ -27,12 +27,12 @@ class KeepPlayingWebView @JvmOverloads constructor(
     override fun onWindowVisibilityChanged(visibility: Int) {
         // The window going (the app left, or the screen off) isn't passed
         // on; its being hidden is passed on as still showing.
-        if (visibility != View.GONE) super.onWindowVisibilityChanged(View.VISIBLE)
+        if (visibility != GONE) super.onWindowVisibilityChanged(VISIBLE)
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         // The screen it's on hidden as the app is left: passed on as still
         // showing. This view's own visibility is passed on as it is.
-        super.onVisibilityChanged(changedView, if (changedView === this) visibility else View.VISIBLE)
+        super.onVisibilityChanged(changedView, if (changedView === this) visibility else VISIBLE)
     }
 }

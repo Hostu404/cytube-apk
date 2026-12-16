@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** "Nico chat: text only" and "Nico emote opacity" as saved, matching CyTube
+/** Nico chat's "Text only" and "Emote opacity" as saved, matching CyTube
  *  Plus: text only and emotes only never both on, opacity 10-100% in 5% steps. */
 class NicoSettingsTest {
 

@@ -1,9 +1,9 @@
 [versions]
 # The newest AGP the Android Studio in use supports; 9.5 needs a newer Studio.
-agp = "9.4.0"
+agp = "9.4.1"
 kotlin = "2.4.21"
 coreKtx = "1.19.1"
-lifecycle = "2.11.0"
+lifecycle = "2.11.1"
 activityCompose = "1.13.0"
 composeBom = "2026.09.00"
 navigation = "2.10.2"
@@ -24,7 +24,7 @@ webkit = "1.18.0"
 nextlib = "1.11.1-0.16.0"
 kotlinxCollectionsImmutable = "0.5.2"
 junit = "4.13.2"
-orgJson = "20260814"
+orgJson = "20261213"
 
 [libraries]
 # Not a dependency of the app: put on the build classpath by the root
