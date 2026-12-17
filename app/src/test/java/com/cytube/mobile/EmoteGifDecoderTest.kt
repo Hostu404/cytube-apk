@@ -6,6 +6,7 @@ import coil.decode.ImageSource
 import coil.request.Options
 import kotlinx.coroutines.runBlocking
 import okio.Buffer
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -65,5 +66,14 @@ class EmoteGifDecoderTest {
         assertEquals(300, result.drawable.intrinsicWidth)
         assertEquals(100, result.drawable.intrinsicHeight)
         assertFalse(result.isSampled)
+    }
+
+    @Test fun thePrefetchMeasuresAGifInAFileWithoutReadingItWhole() = runBlocking {
+        val file = temp.newFile("emote.gif").apply { writeBytes(gif(240, 80, frames = 4)) }
+        val source = ImageSource(file.toOkioPath())
+        val result = EmoteGifDecoder(source, Options(ContextWrapper(null)), measureOnly = true).decode()
+        assertTrue(result.drawable is SizeOnlyDrawable)
+        assertEquals(240, result.drawable.intrinsicWidth)
+        assertEquals(80, result.drawable.intrinsicHeight)
     }
 }

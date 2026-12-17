@@ -1,6 +1,9 @@
 package com.cytube.mobile
 
+import okio.Buffer
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,5 +97,81 @@ class GifFramesTest {
         val frameAt = cut.indexOfFirst { it == 0x2C.toByte() }
         assertEquals(64 to 32, GifFrames.size(cut.copyOf(frameAt + 6)))
         assertNull(GifFrames.size(sizedGif(0, 0, intArrayOf(0, 0, 200, 200)).copyOf(frameAt + 6)))
+    }
+
+    /** A 1x1 GIF with a frame for each of [delays] (hundredths of a second),
+     *  each timing right after the colour table or the frame before; its
+     *  pictures are [picture]. */
+    private fun timedGif(vararg delays: Int, picture: ByteArray = byteArrayOf(2, 2, 0x4C, 0x01, 0)): ByteArray {
+        val b = ByteArrayOutputStream()
+        b.write("GIF89a".toByteArray())
+        b.write(byteArrayOf(1, 0, 1, 0, 0x80.toByte(), 0, 0))
+        b.write(byteArrayOf(0, 0, 0, -1, -1, -1))                               // its last colour isn't 0
+        for (delay in delays) {
+            b.write(byteArrayOf(0x21, 0xF9.toByte(), 4, 0, delay.toByte(), (delay shr 8).toByte(), 0, 0))
+            b.write(byteArrayOf(0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0))
+            b.write(picture)
+        }
+        b.write(0x3B)
+        return b.toByteArray()
+    }
+
+    private fun scan(gif: ByteArray) = GifScan.read(Buffer().write(gif))
+
+    /** The frame timings in [gif], as [timedGif] lays them out. */
+    private fun delays(gif: ByteArray, frames: Int, pictureSize: Int = 5): List<Int> =
+        (0 until frames).map { n -> 19 + n * (8 + 10 + pictureSize) + 4 }.map { i ->
+            (gif[i].toInt() and 0xFF) or ((gif[i + 1].toInt() and 0xFF) shl 8)
+        }
+
+    @Test fun aScanAgreesWithTheCountAndSize() {
+        for (gif in listOf(gif(1), gif(3), gif(4, local = true), sizedGif(100, 100, intArrayOf(80, 10, 50, 50)), sizedGif(0, 0, intArrayOf(0, 0, 120, 80)))) {
+            val scan = scan(gif)!!
+            assertEquals(GifFrames.count(gif), scan.frames)
+            assertEquals(GifFrames.size(gif), scan.width to scan.height)
+        }
+        assertNull(scan("not a gif at all, but long".toByteArray()))
+        // Cut short: what could be read, and no error.
+        assertTrue(scan(gif(3).copyOf(40))!!.frames <= 1)
+    }
+
+    @Test fun aScanSeesATimingThatNeedsFixing() {
+        assertFalse(scan(timedGif(10, 10))!!.needsDelayFix)
+        assertFalse(scan(timedGif(2, 500))!!.needsDelayFix)
+        assertTrue(scan(timedGif(10, 0))!!.needsDelayFix)
+        assertTrue(scan(timedGif(1))!!.needsDelayFix)
+    }
+
+    @Test fun tooShortTimingsAreFixedInPlace() {
+        val gif = timedGif(0, 1, 2, 10)
+        assertTrue(GifFrames.fixFrameDelays(gif))
+        assertEquals(listOf(10, 10, 2, 10), delays(gif, 4))
+        assertFalse(scan(gif)!!.needsDelayFix)
+        assertFalse("nothing left to fix", GifFrames.fixFrameDelays(gif))
+    }
+
+    @Test fun theFirstFramesTimingIsFixedToo() {
+        // Straight after a colour table whose last byte isn't 0, where Coil's
+        // search for a timing's opening bytes (00 21 F9 04) misses it.
+        val gif = timedGif(0, 0)
+        GifFrames.fixFrameDelays(gif)
+        assertEquals(listOf(10, 10), delays(gif, 2))
+    }
+
+    @Test fun pictureDataThatLooksLikeATimingIsLeftAlone() {
+        // A frame's picture data holding the bytes a timing starts with.
+        val picture = byteArrayOf(2, 8, 0x00, 0x21, 0xF9.toByte(), 0x04, 0x00, 0x00, 0x00, 0x00, 0)
+        val gif = timedGif(10, picture = picture)
+        val before = gif.copyOf()
+        assertFalse(GifFrames.fixFrameDelays(gif))
+        assertArrayEquals(before, gif)
+        assertFalse(scan(gif)!!.needsDelayFix)
+    }
+
+    @Test fun fixingNothingOrSomethingCutShortIsSafe() {
+        assertFalse(GifFrames.fixFrameDelays("not a gif at all".toByteArray()))
+        assertFalse(GifFrames.fixFrameDelays(ByteArray(0)))
+        val cut = timedGif(10, 0).copyOf(30)
+        GifFrames.fixFrameDelays(cut)
     }
 }
