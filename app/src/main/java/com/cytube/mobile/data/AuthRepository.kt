@@ -1,7 +1,6 @@
 package com.cytube.mobile.data
 
 import android.content.Context
-import android.webkit.CookieManager
 import com.cytube.mobile.net.CyTubeClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -10,7 +9,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -35,6 +33,8 @@ import org.jsoup.Jsoup
  * inMemorySession below); only the durable copy is conditional.
  */
 class AuthRepository(context: Context, private val http: OkHttpClient, private val baseUrl: String) {
+
+    private val appContext: Context = context.applicationContext
 
     /** The remembered login, encrypted with a key kept in the Android
      *  Keystore. One that can't be read (a Keystore reset, say) reads as
@@ -90,6 +90,13 @@ class AuthRepository(context: Context, private val http: OkHttpClient, private v
     fun credentialForSession(): CyTubeClient.Credential? =
         savedSession()?.let { CyTubeClient.Credential.Cookie(it.authCookie, it.name) }
 
+    /** Whether [session] is kept for the next run too ("Stay signed in"),
+     *  rather than for this one only. Off the main thread, as savedSession. */
+    fun isRemembered(session: Session): Boolean {
+        savedSession()
+        return persistedSession == session
+    }
+
     /** Outlives any screen: a logout's clean-up must finish even if the
      *  user leaves the Account screen straight away. */
     private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -121,16 +128,7 @@ class AuthRepository(context: Context, private val http: OkHttpClient, private v
             // players) are none of logout's business. Both the domain-wide
             // form WebCompatView sets (as the site itself does; see
             // CompatCookies) and the host-only one older versions set.
-            runCatching {
-                CookieManager.getInstance().apply {
-                    val expired = "auth=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
-                    setCookie(baseUrl, expired)
-                    baseUrl.toHttpUrlOrNull()?.host?.let { host ->
-                        setCookie(baseUrl, "$expired; Domain=$host")
-                    }
-                    flush()
-                }
-            }
+            if (WebViewLogin.remove(baseUrl)) WebViewLogin.takenBack(appContext)
         }
     }
 

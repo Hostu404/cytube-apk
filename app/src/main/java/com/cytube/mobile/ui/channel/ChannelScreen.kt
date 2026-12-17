@@ -143,6 +143,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cytube.mobile.data.CompatMode
+import com.cytube.mobile.data.WebViewLogin
 import com.cytube.mobile.di.Graph
 import com.cytube.mobile.net.ChannelBackground
 import com.cytube.mobile.net.MediaTypes
@@ -797,6 +798,7 @@ fun ChannelScreen(
                             baseUrl = Graph.BASE_URL,
                             channel = channel,
                             authCookie = login.cookie,
+                            loginRemembered = login.remembered,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -1449,6 +1451,7 @@ fun ChannelScreen(
                             baseUrl = Graph.BASE_URL,
                             channel = channel,
                             authCookie = login.cookie,
+                            loginRemembered = login.remembered,
                             reloadKey = webReloads,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -1820,8 +1823,8 @@ private fun WithMessages(
 }
 
 /** The saved login as Compatibility View needs it: its cookie, or null
- *  for none. */
-private class SavedLogin(val cookie: String?)
+ *  for none, and whether it's kept for the next run too ("Stay signed in"). */
+private class SavedLogin(val cookie: String?, val remembered: Boolean)
 
 /**
  * The saved login, looked up off the main thread: the first Graph.auth()
@@ -1830,12 +1833,23 @@ private class SavedLogin(val cookie: String?)
  * in Compatibility View, this can be the first of both. Null until it's
  * known; the page waits for it, as it hands the cookie to WebView once, as
  * it opens, and would otherwise open logged out.
+ *
+ * It also waits for the app's check of what an earlier run left in WebView
+ * (WebViewLogin.startCheck), so that check can't take away the login given
+ * here; and with no login, one the app gave WebView before is taken out, so
+ * the page shows logged out, as the app does.
  */
 @Composable
 private fun rememberSavedLogin(): SavedLogin? {
     val context = LocalContext.current
     val login by produceState<SavedLogin?>(initialValue = null) {
-        value = SavedLogin(withContext(Dispatchers.IO) { Graph.auth(context).savedSession()?.authCookie })
+        value = withContext(Dispatchers.IO) {
+            WebViewLogin.awaitCheck()
+            val auth = Graph.auth(context)
+            val session = auth.savedSession()
+            if (session == null) WebViewLogin.forgetGiven(context, Graph.BASE_URL)
+            SavedLogin(session?.authCookie, remembered = session != null && auth.isRemembered(session))
+        }
     }
     return login
 }

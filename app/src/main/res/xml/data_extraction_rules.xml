@@ -2,14 +2,20 @@
 <!--
   Android 12 and up: what goes to a cloud backup, and what moves to a new
   phone. As allowBackup="false" (AndroidManifest.xml) already has it there:
-  no cloud backup at all. Moving to a new phone (device transfer, left to
-  its default here) carries the app's data over as it always has on
-  Android 12 and up; a remembered login doesn't survive it (its key never
-  leaves the old phone, see AuthStore), so that's just logged in again.
+  no cloud backup at all. Moving to a new phone (device transfer) carries the
+  app's data over as it always has on Android 12 and up, except WebView's
+  (app_webview): its cookies are kept unencrypted and can hold the login
+  Compatibility View was given (see WebViewLogin), which isn't to leave the
+  phone. The app's own remembered login does go, but can't be read on the
+  new phone (its key never leaves the old one, see AuthStore), so that's
+  just logged in again.
 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />
         <exclude domain="external" path="." />
     </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="app_webview" />
+    </device-transfer>
 </data-extraction-rules>

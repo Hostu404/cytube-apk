@@ -38,7 +38,7 @@ class ChatRecallTest {
         Emote("Pog", "https://e.example/pog.png", ""),
         Emote("LUL", "https://e.example/lul.png", ""),
         Emote("<3", "https://e.example/heart.png", ""),
-        // A name with a space: matched by the channel's own pattern, as chat does.
+        // A name with a space: matched as a whole phrase, as chat does.
         Emote("no u", "https://e.example/nou.png", "(^|\\s)no u(?!\\S)")
     ))
 
@@ -48,7 +48,7 @@ class ChatRecallTest {
         assertEquals(emptyList<String>(), RecentEmotes.usedIn("pog kekw KEKWait", emotes))
         // It reaches everyone escaped, as the names are looked up.
         assertEquals(listOf("<3"), RecentEmotes.usedIn("love you <3", emotes))
-        // By the channel's pattern: not from inside other words.
+        // As whole words: not from inside other words.
         assertEquals(listOf("LUL", "no u"), RecentEmotes.usedIn("LUL no u", emotes))
         assertEquals(emptyList<String>(), RecentEmotes.usedIn("piano useful", emotes))
         assertEquals(emptyList<String>(), RecentEmotes.usedIn("KEKW", EmoteSet.EMPTY))

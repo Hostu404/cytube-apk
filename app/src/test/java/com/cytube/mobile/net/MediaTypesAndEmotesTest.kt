@@ -71,17 +71,21 @@ class MediaTypesAndEmotesTest {
         assertFalse(set.mightMatch("hello NotKappa"))
     }
 
-    @Test fun emoteNamesWithSpacesUseTheirPattern() {
+    @Test fun emoteNamesWithSpacesAreMatchedAsAPhrase() {
         val spaced = Emote("big smile", "https://e.example/bs.png", "(^|\\s)big smile(?!\\S)")
         val set = EmoteSet.from(listOf(spaced))
         assertTrue(set.apply("so big smile ok").contains("title=\"big smile\""))
         assertFalse(set.mightMatch("big frown"))
     }
 
-    @Test fun oneBadPatternDoesNotBreakTheRest() {
+    // The server's pattern isn't run (see EmoteSet.spacedPattern), so one
+    // that wouldn't even compile changes nothing: that emote works by its
+    // name, and so does everything else.
+    @Test fun aBrokenServerPatternChangesNothing() {
         val broken = Emote("bad one", "https://e.example/x.png", "(unclosed")
         val set = EmoteSet.from(listOf(broken, kappa))
         assertTrue(set.apply("Kappa").contains("title=\"Kappa\""))
+        assertTrue(set.apply("a bad one").contains("title=\"bad one\""))
     }
 
     @Test fun emoteUpdatesReplaceByName() {

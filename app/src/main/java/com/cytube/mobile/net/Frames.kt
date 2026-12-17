@@ -394,9 +394,11 @@ data class PlaylistItem(
 }
 
 /**
- * `source` is the JavaScript regex the channel saved for this emote. The
- * official client compiles it with "gi" and uses it for substitution, so we
- * have to carry it rather than matching on the name alone.
+ * `source` is the JavaScript regex the server made for this emote from its
+ * name (src/channel/emotes.js validateEmote), which the official client
+ * compiles with "gi" for substitution. It's kept as received, but never run:
+ * EmoteSet builds the same pattern from the name itself (see
+ * EmoteSet.spacedPattern), so nothing a server sends is run as a regex.
  */
 data class Emote(val name: String, val image: String, val source: String) {
     companion object {
@@ -431,7 +433,17 @@ data class Permissions(val raw: JSONObject) {
             rank >= requiredRank(key)
 }
 
-private val IMAGE_TAG = Regex("\\[img]\\((https?://[^\\s)]+)\\)", RegexOption.IGNORE_CASE)
+/**
+ * `[img](address)`. The address can have parentheses of its own, in pairs,
+ * as a file named "Untitled (4).png" does: v4c's own script reads those as
+ * part of it too. Cut at its first ")", such a picture's address was wrong,
+ * so it never loaded, and the rest of the address was left showing as text.
+ * One that isn't in a pair is read as before, up to the first ")".
+ */
+private val IMAGE_TAG = Regex(
+    "\\[img]\\((https?://(?:[^\\s()]|\\([^\\s()]*\\))+|https?://[^\\s)]+)\\)",
+    RegexOption.IGNORE_CASE
+)
 
 /** `[img](https://...)` → just the address. Some channels (v4c, for one)
  *  write that in poll titles for their own site script to turn into a

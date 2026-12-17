@@ -12,6 +12,7 @@ import coil.request.ImageRequest
 import coil.size.Dimension
 import coil.size.Precision
 import coil.size.Size
+import com.cytube.mobile.MeasureMovingEmotes
 import kotlin.math.roundToInt
 
 /**
@@ -72,13 +73,18 @@ internal object EmoteImages {
     private val recent = HashSet<String>()
     private const val MAX_RECENT = 300
 
+    private val measureMovingEmotes = MeasureMovingEmotes()
+
     /**
      * Starts loading [urls] (a message's emotes, as it arrives) into Coil's
      * caches, so by the time its chat row is drawn they're usually there
      * rather than only then fetched, and their shape is known (EmoteAspect)
      * so the row is laid out the right width at once. At the size the row
      * will ask for ([solo]: a message that's only emotes), as a copy
-     * decoded smaller than that can't stand in for it. Any thread.
+     * decoded smaller than that can't stand in for it. An emote that moves
+     * (a GIF or animated WebP) is only downloaded and measured, not decoded:
+     * Coil wouldn't keep it, so the row decodes its own (see
+     * MeasureMovingEmotes). Any thread.
      */
     fun prefetch(context: Context, urls: List<String>, solo: Boolean) {
         if (urls.isEmpty()) return
@@ -93,6 +99,7 @@ internal object EmoteImages {
         for (url in fresh) {
             loader.enqueue(
                 request(context, url, heightPx).newBuilder()
+                    .decoderFactory(measureMovingEmotes)
                     // Coil calls this on the main thread, where EmoteAspect lives.
                     .listener(onSuccess = { _, result ->
                         val w = result.drawable.intrinsicWidth

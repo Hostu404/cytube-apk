@@ -9,13 +9,13 @@ import coil.disk.DiskCache
 import coil.intercept.Interceptor
 import coil.memory.MemoryCache
 import coil.request.ImageResult
+import coil.request.SuccessResult
+import com.cytube.mobile.data.WebViewLogin
 import com.cytube.mobile.di.Graph
 import com.cytube.mobile.di.separate
 import com.cytube.mobile.player.BandwidthEstimate
 import com.cytube.mobile.player.YouTubeClients
 import com.cytube.mobile.ui.isTvDevice
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /**
  * Emotes are the same handful of small images repeated thousands of times in a
@@ -42,6 +42,10 @@ class CyTubeApp : Application(), ImageLoaderFactory {
         // kept on the phone, and the file on GitHub when that's due (see
         // YouTubeClients). Also in the background.
         YouTubeClients.start(this)
+        // A login an earlier run gave Compatibility View's WebView that this
+        // run doesn't have (not "Stay signed in"), taken back out. Also in
+        // the background; nothing to do is one preferences read.
+        WebViewLogin.startCheck(this)
     }
 
     override fun newImageLoader(): ImageLoader {
@@ -118,34 +122,33 @@ class CyTubeApp : Application(), ImageLoaderFactory {
 }
 
 /**
- * One load at a time per image address. A message's emotes start loading as
- * it arrives (EmoteImages.prefetch), and its chat row and Niconico comment
- * ask for the same images a moment later. Coil doesn't notice a load for the
- * same address already under way, so each of those started its own download
- * and showed nothing until it finished. Here a later one waits for the
- * earlier to finish, then gets it from the cache: from memory at once when
- * it's the same size, else from disk, never downloaded twice.
+ * One download per image address. A message's emotes start loading as it
+ * arrives (EmoteImages.prefetch), and its chat row and Niconico comment ask
+ * for the same images a moment later. A busy chat also shows one emote in
+ * many rows at once. Coil doesn't notice a load for the same address already
+ * under way, so each of those would start its own download. Here, while the
+ * first load of an address is under way, the others wait for it (see
+ * FirstLoads). Once it has loaded, they and every later one go ahead at once,
+ * side by side, from the caches: a still image from memory, a moving one
+ * from disk. (One a long session has since pushed out of the disk cache could
+ * be downloaded by two at once again, which is only what Coil does alone.)
  *
- * Runs before Coil's own memory cache lookup, but an image nothing else is
- * loading doesn't wait, so a cached emote still shows in the same frame.
+ * Only that first load is waited for. Coil keeps only still images in its
+ * memory cache, so every row showing a GIF emote decodes its own copy. When
+ * each load waited for the one before it, as this used to, twenty rows of one
+ * GIF decoded it twenty times in a row, and the last showed it long after the
+ * first.
+ *
+ * Runs before Coil's own memory cache lookup. An address loaded before, or
+ * that nothing else is loading, doesn't wait, so a cached emote still shows
+ * in the same frame.
  */
 private class OneFetchPerImage : Interceptor {
-    private class Lock {
-        val mutex = Mutex()
-        /** Loads holding or waiting for [mutex]; gone at 0. */
-        var users = 0
-    }
-
-    private val locks = HashMap<String, Lock>()
+    private val loads = FirstLoads<String>()
 
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
         val url = chain.request.data as? String
         if (url == null || !url.startsWith("https://")) return chain.proceed(chain.request)
-        val lock = synchronized(locks) { locks.getOrPut(url) { Lock() }.also { it.users++ } }
-        try {
-            return lock.mutex.withLock { chain.proceed(chain.request) }
-        } finally {
-            synchronized(locks) { if (--lock.users == 0) locks.remove(url) }
-        }
+        return loads.load(url, succeeded = { it is SuccessResult }) { chain.proceed(chain.request) }
     }
 }

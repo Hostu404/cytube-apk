@@ -18,7 +18,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  *    compiled with the "gi" flags, and the replacement is '$1' + img, so the
  *    pattern is expected to capture a leading boundary in group 1
  *  - emotes whose name contains whitespace cannot be hashmapped, so they keep
- *    the regex path ("badEmotes" in the original)
+ *    the regex path ("badEmotes" in the original). The pattern for each is
+ *    built here from its name ([spacedPattern]) rather than taken from
+ *    `source`: the server only ever sends one made from the name the same way
+ *    (src/channel/emotes.js validateEmote), so it's the same pattern, and no
+ *    pattern from outside the app is ever run
  *  - everything else is matched by splitting on non-whitespace runs and looking
  *    the token up in a map keyed by the HTML-sanitized name
  *
@@ -65,19 +69,10 @@ class EmoteSet private constructor(
 
         var out = message
 
-        // Emotes with spaces in the name: regex path, replacement keeps group 1.
-        // The patterns are the channel's own, so they run against a time
-        // limit (see Deadline); one that runs out is left unsubstituted.
-        val deadline = Deadline()
+        // Emotes with spaces in the name: regex path, replacement keeps group 1
+        // (the space before the name, see spacedPattern).
         for ((regex, emote) in spaced) {
-            if (deadline.passed) break
-            out = try {
-                regex.replace(deadline.guard(out)) { m ->
-                    (m.groupValues.getOrNull(1).orEmpty()) + imgTag(emote)
-                }
-            } catch (_: Deadline.Passed) {
-                out
-            }
+            out = regex.replace(out) { m -> m.groupValues[1] + imgTag(emote) }
         }
 
         if (hashed.isEmpty()) return out
@@ -101,17 +96,7 @@ class EmoteSet private constructor(
      */
     fun mightMatch(message: String): Boolean {
         if (all.isEmpty()) return false
-        if (spaced.isNotEmpty()) {
-            val deadline = Deadline()
-            val hit = spaced.any { (regex, _) ->
-                !deadline.passed && try {
-                    regex.containsMatchIn(deadline.guard(message))
-                } catch (_: Deadline.Passed) {
-                    false
-                }
-            }
-            if (hit) return true
-        }
+        if (spaced.any { (regex, _) -> regex.containsMatchIn(message) }) return true
         if (hashed.isEmpty()) return false
         // Split where apply() splits (TOKEN), or this and apply() disagree
         // about where a word ends: Kotlin's isWhitespace() counted a
@@ -135,25 +120,14 @@ class EmoteSet private constructor(
      * sending, as typed. It reaches everyone escaped, as the names here are
      * kept, so it's escaped the same way first; then its words are looked up
      * by name, in the order they come, and the few names with spaces found
-     * by their own patterns, just as [apply] will find them.
+     * by their patterns, just as [apply] will find them.
      */
     fun usedIn(line: String): List<Emote> {
         if (all.isEmpty() || line.isBlank()) return emptyList()
         val text = sanitize(line)
         val found = LinkedHashSet<Emote>()
         if (hashed.isNotEmpty()) for (word in TOKEN.findAll(text)) hashed[word.value]?.let(found::add)
-        if (spaced.isNotEmpty()) {
-            val deadline = Deadline()
-            for ((regex, emote) in spaced) {
-                if (deadline.passed) break
-                val hit = try {
-                    regex.containsMatchIn(deadline.guard(text))
-                } catch (_: Deadline.Passed) {
-                    false
-                }
-                if (hit) found += emote
-            }
-        }
+        for ((regex, emote) in spaced) if (regex.containsMatchIn(text)) found += emote
         return found.toList()
     }
 
@@ -238,20 +212,32 @@ class EmoteSet private constructor(
 
             for (e in all) {
                 if (e.name.contains(WHITESPACE)) {
-                    // Cannot be hashmapped; compile its source pattern instead.
-                    val compiled = runCatching {
-                        Regex(e.source.ifBlank { Regex.escape(e.name) }, RegexOption.IGNORE_CASE)
-                    }.getOrNull()
-                    // A channel can save a pattern that is valid in JavaScript but
-                    // not in Java. Dropping that one emote is much better than
-                    // throwing away the whole set.
-                    if (compiled != null) spaced.add(compiled to e)
+                    // Cannot be hashmapped: matched by its pattern instead.
+                    spaced.add(spacedPattern(e.name) to e)
                 } else {
                     hashed[sanitize(e.name)] = e
                 }
             }
             return EmoteSet(all, hashed, spaced, effects)
         }
+
+        /**
+         * The pattern for an emote whose name has a space in it: its name as
+         * the message has it (escaped, see [sanitize]), at the start or after
+         * a space, and at the end or before one, in any case. The pattern the
+         * server sends as the emote's `source` is this same one, made from
+         * the name the same way (src/channel/emotes.js validateEmote:
+         * `(^|\s)` + the name, escaped, + `(?!\S)`, which the website runs with
+         * "gi"), so it's built here instead of being taken from the server:
+         * nothing in it is anyone's but the name's, and the name is only ever
+         * matched as plain text, so no pattern can be slow to run.
+         *
+         * Group 1 is the space before the name (or nothing, at the start),
+         * which [apply] keeps, as the website's '$1' does. A space here is
+         * JavaScript's `\s` ([EMOTE_SPACES]), as everywhere in this file.
+         */
+        internal fun spacedPattern(name: String): Regex =
+            Regex("(^|[$EMOTE_SPACES])" + Regex.escape(sanitize(name)) + "(?![^$EMOTE_SPACES])", RegexOption.IGNORE_CASE)
 
         /** Matches loadEmotes()'s sanitizeText, so map keys line up with the
             already-escaped message text the server sends. */
@@ -282,48 +268,3 @@ internal const val EMOTE_SPACES =
 internal fun isEmoteSpace(c: Char): Boolean =
     c == ' ' || c in '\t'..'\r' || c == '\u00A0' || c == '\u1680' || c in '\u2000'..'\u200A' ||
         c == '\u2028' || c == '\u2029' || c == '\u202F' || c == '\u205F' || c == '\u3000' || c == '\uFEFF'
-
-/**
- * A time limit for running the channel's own emote patterns. They're
- * JavaScript regexes a channel's moderators wrote, run here with Java's
- * engine, and a pathological one ("(a+)+b" and the like) can backtrack for
- * seconds on an ordinary message — on the main thread when a chat row isn't
- * already cached, long enough for "App isn't responding". Java's regex can't
- * be interrupted, but it reads its input through CharSequence.get, so
- * [guard] wraps the input in one that throws once [LIMIT_NS] has passed.
- * One deadline covers every pattern for one message.
- */
-private class Deadline {
-    private val endNs = System.nanoTime() + LIMIT_NS
-
-    val passed: Boolean get() = System.nanoTime() > endNs
-
-    fun guard(text: CharSequence): CharSequence = Guarded(text)
-
-    class Passed : RuntimeException() {
-        // Thrown as control flow; no stack trace needed.
-        override fun fillInStackTrace(): Throwable = this
-    }
-
-    private inner class Guarded(private val inner: CharSequence) : CharSequence {
-        private var reads = 0
-
-        override val length: Int get() = inner.length
-
-        override fun get(index: Int): Char {
-            // nanoTime() on every character read would slow ordinary
-            // patterns down; every 1024th is plenty to stop a runaway one.
-            if ((++reads and 1023) == 0 && passed) throw Passed()
-            return inner[index]
-        }
-
-        override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
-            inner.subSequence(startIndex, endIndex)
-
-        override fun toString(): String = inner.toString()
-    }
-
-    private companion object {
-        const val LIMIT_NS = 50_000_000L // 50 ms
-    }
-}

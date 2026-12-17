@@ -8,6 +8,7 @@ build/
 captures/
 .externalNativeBuild/
 .cxx/
+__pycache__/
 
 
 # Release signing — never committed. Copy keystore.properties.example to get

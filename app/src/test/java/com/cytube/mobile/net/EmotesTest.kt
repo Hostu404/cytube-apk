@@ -39,13 +39,17 @@ class EmotesTest {
     }
 
     // A pattern that can never match but tries every way of splitting the
-    // text first: without the time limit these would run for far longer
-    // than the test allows.
+    // text first. Sent as an emote's source it's never run: the pattern is
+    // made from the emote's name (EmoteSet.spacedPattern), so this returns at
+    // once, on a phone as much as here. (A time limit that relied on the
+    // regex reading its text a character at a time only ever worked here:
+    // Android's regex copies the text and matches it in native code.)
     private val runaway = Emote(name = "slow one", image = "https://example.com/slow.png", source = "(.*a){12}x")
     private val runawayInput = "a".repeat(40)
+    private val slowTag = """<img class="channel-emote" title="slow one" src="https://example.com/slow.png">"""
 
     @Test(timeout = 5_000)
-    fun `a runaway channel pattern gives up and leaves the rest of the message alone`() {
+    fun `a pattern the server sends is never run, the name decides`() {
         val smile = Emote(name = ":smile:", image = "https://example.com/smile.png", source = "")
         val emoteSet = EmoteSet.from(listOf(runaway, smile))
 
@@ -54,12 +58,29 @@ class EmotesTest {
             """$runawayInput <img class="channel-emote" title=":smile:" src="https://example.com/smile.png">""",
             result
         )
+        assertFalse(emoteSet.mightMatch(runawayInput))
+        // The emote itself still works, by its name.
+        assertTrue(emoteSet.mightMatch("$runawayInput slow one"))
+        assertEquals("$runawayInput $slowTag", emoteSet.apply("$runawayInput slow one"))
     }
 
-    @Test(timeout = 5_000)
-    fun `mightMatch gives up on a runaway channel pattern`() {
-        val emoteSet = EmoteSet.from(listOf(runaway))
-        assertFalse(emoteSet.mightMatch(runawayInput))
+    @Test
+    fun `a spaced emote's pattern is its name as plain text, a whole phrase, in any case`() {
+        val pattern = EmoteSet.spacedPattern("a.b (c)+ d")
+        assertTrue(pattern.containsMatchIn("x a.b (c)+ d y"))
+        assertTrue(pattern.containsMatchIn("A.B (C)+ D"))
+        assertFalse("regex characters are only themselves", pattern.containsMatchIn("x aXb (c)+ d"))
+        assertFalse("not the end of a longer word", pattern.containsMatchIn("xa.b (c)+ d"))
+        assertFalse("not the start of a longer word", pattern.containsMatchIn("a.b (c)+ dx"))
+    }
+
+    @Test
+    fun `a spaced emote's name is matched as chat has it, escaped`() {
+        val heart = Emote(name = "<3 you", image = "https://example.com/h.png", source = "")
+        val set = EmoteSet.from(listOf(heart))
+        // The server sends chat HTML-escaped, so that's what the name matches.
+        assertTrue(set.apply("love &lt;3 you").contains("""title="&lt;3 you""""))
+        assertFalse(set.mightMatch("love <3 you"))
     }
 
     // CyTube's "import emotes" takes a channel's list as given, so the same

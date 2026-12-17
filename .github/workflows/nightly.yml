@@ -12,6 +12,18 @@
 # and one variable (same page → Variables):
 #   KEY_ALIAS          its keyAlias
 # The same keystore as your normal releases, so a nightly installs over them.
+#
+# Four jobs, so that the signing key, and a token that can change the
+# repository, are never where a downloaded build tool or library runs:
+#  - changes: is there anything new to build?
+#  - build: the tests and an unsigned release APK, with a read-only token, no
+#    secrets, and no build cache (any workflow on main can write one, so one
+#    could have been planted for this build to pick up);
+#  - sign: the only job with the keystore. It signs that APK with apksigner,
+#    from the Android SDK on GitHub's runner, and runs nothing else: no
+#    checkout, no Gradle, no project code;
+#  - publish: the only job that can change the repository. It runs only git
+#    and gh: it moves the nightly tag and replaces the release.
 
 name: Nightly build
 
@@ -20,53 +32,108 @@ on:
     - cron: "17 3 * * *"   # 03:17 UTC every day
   workflow_dispatch:
 
-permissions:
-  contents: write   # to move the nightly tag and replace its release
+# Nothing unless a job asks for it.
+permissions: {}
 
 concurrency:
   group: nightly
-  cancel-in-progress: true
+  # A new run waits for one under way rather than cancelling it: cancelled
+  # mid-publish, between taking the old release down and putting the new
+  # one up, a run left no nightly at all.
+  cancel-in-progress: false
 
 jobs:
-  nightly:
+  changes:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.changes.outputs.build }}
+      night: ${{ steps.changes.outputs.night }}
+      apk: ${{ steps.changes.outputs.apk }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Anything new since the last nightly?
         id: changes
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           last=$(git rev-parse -q --verify "refs/tags/nightly^{commit}" || true)
           # A change to youtube-clients.json alone needs no new APK: the app
           # reads that file from GitHub (see youtube-clients.yml).
-          if [ "${{ github.event_name }}" = "schedule" ] && [ -n "$last" ] &&
+          if [ "$EVENT" = "schedule" ] && [ -n "$last" ] &&
              git diff --quiet "$last" HEAD -- . ':(exclude)youtube-clients.json'; then
             echo "Nothing new since the last nightly (bar youtube-clients.json); skipping."
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
+          # Named after the night: "apustaja nightly 4 Nov" in the app (see
+          # app/build.gradle.kts), cytube-nightly-4-nov.apk to download.
+          # Worked out once, here, for the jobs after.
+          night=$(LC_ALL=C date -u '+%-d %b')
+          echo "night=$night" >> "$GITHUB_OUTPUT"
+          echo "apk=cytube-nightly-$(echo "$night" | tr ' A-Z' '-a-z').apk" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@v5
-        if: steps.changes.outputs.build == 'true'
         with:
           distribution: temurin
           java-version: "17"
 
       - uses: gradle/actions/setup-gradle@v5
-        if: steps.changes.outputs.build == 'true'
+        with:
+          # Everything downloaded afresh: see the top of this file.
+          cache-disabled: true
 
       - name: Install the Android platform the app compiles against
-        if: steps.changes.outputs.build == 'true'
         # The package is "android-37.0" (Google names newer platforms with a
         # minor version). The runner has the SDK licences accepted already.
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.0" > /dev/null
 
-      - name: Set up release signing
-        if: steps.changes.outputs.build == 'true'
+      - name: Build
+        env:
+          NIGHT: ${{ needs.changes.outputs.night }}
+        run: |
+          # No keystore.properties here, so the release APK comes out
+          # unsigned (see app/build.gradle.kts): the sign job signs it.
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease -PnightlyBuild="$NIGHT"
+          mkdir -p "$RUNNER_TEMP/unsigned"
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/unsigned/"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nightly-unsigned
+          path: ${{ runner.temp }}/unsigned/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: [changes, build]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: nightly-unsigned
+          path: ${{ runner.temp }}/unsigned
+
+      - name: Sign it
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -74,36 +141,66 @@ jobs:
           # as a secret every "cytube" in the logs would be masked as ***.
           KEY_ALIAS: ${{ vars.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          APK: ${{ needs.changes.outputs.apk }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > nightly-release.jks
-          {
-            echo "storeFile=nightly-release.jks"
-            echo "storePassword=$KEYSTORE_PASSWORD"
-            echo "keyAlias=$KEY_ALIAS"
-            echo "keyPassword=$KEY_PASSWORD"
-          } > keystore.properties
+          # The newest stable build tools on the runner (not a preview such
+          # as 37.0.0-rc1), with the two tools this needs.
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d \
+            -regextype posix-extended -regex '.*/[0-9]+(\.[0-9]+)*' 2> /dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$tools" ] || [ ! -x "$tools/zipalign" ] || [ ! -x "$tools/apksigner" ]; then
+            echo "No Android build tools with zipalign and apksigner on this runner." >&2
+            exit 1
+          fi
+          echo "Signing with $(basename "$tools")"
+          keys="$RUNNER_TEMP/keys"
+          mkdir -p "$keys" "$RUNNER_TEMP/signed"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keys/release.jks"
+          # Aligned first: signing covers the whole file, so nothing may
+          # change it after.
+          "$tools/zipalign" -f -p 4 "$RUNNER_TEMP/unsigned/app-release-unsigned.apk" "$keys/aligned.apk"
+          # Passwords from the environment, never on the command line.
+          "$tools/apksigner" sign \
+            --ks "$keys/release.jks" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out "$RUNNER_TEMP/signed/$APK" "$keys/aligned.apk"
+          "$tools/apksigner" verify --print-certs "$RUNNER_TEMP/signed/$APK"
 
-      - name: Build
-        if: steps.changes.outputs.build == 'true'
-        run: |
-          # Named after the night: "apustaja nightly 4 Nov" in the app (see
-          # app/build.gradle.kts), cytube-nightly-4-nov.apk to download.
-          # Which commit it is goes in the release notes below.
-          night=$(LC_ALL=C date -u '+%-d %b')
-          apk="cytube-nightly-$(echo "$night" | tr ' A-Z' '-a-z').apk"
-          echo "APK=$apk" >> "$GITHUB_ENV"
-          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease -PnightlyBuild="$night"
-          cp app/build/outputs/apk/release/app-release.apk "$apk"
+      - name: Remove the keystore
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: nightly-signed
+          path: ${{ runner.temp }}/signed/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [changes, sign]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to move the nightly tag and replace its release
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: nightly-signed
+          path: ${{ runner.temp }}/signed
 
       - name: Publish the nightly release
-        if: steps.changes.outputs.build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          APK: ${{ needs.changes.outputs.apk }}
         run: |
           commit=$(git rev-parse --short HEAD)
           # The newest real release this build has everything since.
           since=$(git describe --tags --abbrev=0 --exclude nightly 2>/dev/null || true)
+          notes="$RUNNER_TEMP/nightly-notes.md"
           {
             echo "**Nightly build** · $(date -u '+%-d %b %Y') · commit [\`$commit\`]($REPO_URL/commit/$commit)"
             echo
@@ -123,15 +220,11 @@ jobs:
               echo
               echo "[All changes since $since]($REPO_URL/compare/$since...$commit)"
             fi
-          } > nightly-notes.md
+          } > "$notes"
           gh release delete nightly --yes --cleanup-tag || true
           git tag -f nightly
           git push -f origin refs/tags/nightly
-          gh release create nightly "$APK" \
+          gh release create nightly "$RUNNER_TEMP/signed/$APK" \
             --prerelease \
             --title "Nightly $(date -u '+%-d %b %Y')" \
-            --notes-file nightly-notes.md
-
-      - name: Remove the signing files
-        if: always()
-        run: rm -f nightly-release.jks keystore.properties
+            --notes-file "$notes"

@@ -5,6 +5,19 @@
 # don't run for it. If yt-dlp's data isn't as expected, the run fails and the
 # file is left as it was; GitHub emails you about a failed run. Can also be run
 # by hand from the Actions tab (YouTube clients → Run workflow).
+#
+# Two jobs, because yt-dlp is downloaded fresh from PyPI and run every day,
+# and whatever is committed to main is built, signed and published by the
+# nightly (nightly.yml). So yt-dlp never runs where a token can push:
+#  - read installs and runs yt-dlp with a read-only token, and hands on
+#    nothing but what it found, as text;
+#  - commit can push, but installs and runs nothing it downloads: it checks
+#    what read found against the rules the app checks the file with
+#    (.github/scripts/youtube_clients.py merge), writes youtube-clients.json
+#    from that, and commits that file and nothing else.
+# A bad yt-dlp release could at worst put odd but well-formed client details
+# in the file, which only sends YouTube videos to YouTube's own player in the
+# app.
 
 name: YouTube clients
 
@@ -13,18 +26,25 @@ on:
     - cron: "43 4 * * *"   # 04:43 UTC every day
   workflow_dispatch:
 
-permissions:
-  contents: write   # to commit youtube-clients.json
+# Nothing unless a job asks for it.
+permissions: {}
 
 concurrency:
   group: youtube-clients
   cancel-in-progress: false
 
 jobs:
-  refresh:
+  read:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      found: ${{ steps.read.outputs.found }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          # No token left in .git/config for yt-dlp to find.
+          persist-credentials: false
 
       - uses: actions/setup-python@v6
         with:
@@ -33,18 +53,50 @@ jobs:
       - name: Latest yt-dlp
         run: python -m pip install --quiet --upgrade yt-dlp
 
-      - name: Write youtube-clients.json
-        run: python .github/scripts/youtube_clients.py youtube-clients.json
+      - name: What yt-dlp has
+        id: read
+        run: |
+          python .github/scripts/youtube_clients.py read "$RUNNER_TEMP/found.json"
+          # One line of base64: nothing in it can be read as another output.
+          echo "found=$(base64 -w 0 "$RUNNER_TEMP/found.json")" >> "$GITHUB_OUTPUT"
+
+  commit:
+    needs: read
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to commit youtube-clients.json
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check what yt-dlp found and write youtube-clients.json
+        env:
+          # Handed over as data, never as part of the script.
+          FOUND: ${{ needs.read.outputs.found }}
+        run: |
+          printf '%s' "$FOUND" | base64 -d > "$RUNNER_TEMP/found.json"
+          # The runner's own Python, isolated (-I) and writing no cache files
+          # (-B), running this repository's script: standard library only,
+          # nothing downloaded.
+          python3 -I -B .github/scripts/youtube_clients.py merge "$RUNNER_TEMP/found.json" youtube-clients.json
 
       - name: Commit it if it changed
         run: |
-          git add youtube-clients.json
-          if git diff --cached --quiet; then
+          changed=$(git status --porcelain)
+          if [ -z "$changed" ]; then
             echo "No change."
             exit 0
           fi
+          case "$changed" in
+            " M youtube-clients.json" | "?? youtube-clients.json") ;;
+            *)
+              echo "Something besides youtube-clients.json changed, so nothing is committed:"
+              echo "$changed"
+              exit 1
+              ;;
+          esac
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add youtube-clients.json
           git commit -m "Update YouTube clients from yt-dlp [skip ci]"
           git pull --rebase --quiet
           git push

@@ -29,11 +29,19 @@ import java.io.IOException
  *    some emote packs' odd frame metadata makes it quietly give the first
  *    frame alone, so a still result is checked against the GIF's own frame
  *    count (see GifFrames).
+ *
+ * [measureOnly]: for the emote prefetch, a GIF that moves is only measured
+ * (see MeasureMovingEmotes).
  */
-internal class EmoteGifDecoder(private val source: ImageSource, private val options: Options) : Decoder {
+internal class EmoteGifDecoder(
+    private val source: ImageSource,
+    private val options: Options,
+    private val measureOnly: Boolean = false
+) : Decoder {
 
     override suspend fun decode(): DecodeResult {
         val bytes = source.use { GifBytes.read(it.source()) }
+        if (measureOnly) measure(bytes)?.let { return DecodeResult(it, isSampled = false) }
         // Read from [bytes] as each decoder goes, not from a whole copy made
         // up front: a decoder that needs one (ImageDecoder, on Android 11+)
         // makes its own.
@@ -55,6 +63,16 @@ internal class EmoteGifDecoder(private val source: ImageSource, private val opti
         override fun create(result: SourceResult, options: Options, imageLoader: ImageLoader): Decoder? =
             if (DecodeUtils.isGif(result.source.source())) EmoteGifDecoder(result.source, options) else null
     }
+
+    companion object {
+        /** [gif]'s size alone if it moves (two frames or more); null if it's
+         *  still, or says no size. */
+        fun measure(gif: ByteArray): SizeOnlyDrawable? {
+            if (GifFrames.count(gif, atMost = 2) < 2) return null
+            val (width, height) = GifFrames.size(gif) ?: return null
+            return SizeOnlyDrawable(width, height)
+        }
+    }
 }
 
 /** A GIF read whole, as EmoteGifDecoder decodes it. */
@@ -73,12 +91,12 @@ internal object GifBytes {
     }
 }
 
-/** A GIF's frames counted from its blocks, without decoding it. */
+/** A GIF's frames counted, and its size, from its blocks, without decoding it. */
 internal object GifFrames {
     /** How many frames [gif] has, counting no further than [atMost]; 0 if
      *  it isn't a GIF, and as many as could be read if it's cut short. */
     fun count(gif: ByteArray, atMost: Int = Int.MAX_VALUE): Int {
-        if (gif.size < 13 || gif[0] != 'G'.code.toByte() || gif[1] != 'I'.code.toByte() || gif[2] != 'F'.code.toByte()) return 0
+        if (!isGif(gif)) return 0
         var i = 13 + colourTableSize(gif[10])
         var frames = 0
         while (i < gif.size) {
@@ -93,6 +111,44 @@ internal object GifFrames {
         }
         return frames
     }
+
+    /**
+     * [gif]'s width and height as Android's own decoder (ImageDecoder) sizes
+     * it: its logical screen, made big enough for its first frame, as Skia's
+     * GIF reader does for files that get the screen wrong (often 0x0). Null
+     * if it isn't a GIF, or that comes to no size.
+     */
+    fun size(gif: ByteArray): Pair<Int, Int>? {
+        if (!isGif(gif)) return null
+        var width = u16(gif, 6)
+        var height = u16(gif, 8)
+        val frame = firstFrame(gif)
+        if (frame != null && frame + 10 <= gif.size) {
+            width = maxOf(width, u16(gif, frame + 1) + u16(gif, frame + 5))
+            height = maxOf(height, u16(gif, frame + 3) + u16(gif, frame + 7))
+        }
+        return if (width > 0 && height > 0) width to height else null
+    }
+
+    private fun isGif(gif: ByteArray): Boolean =
+        gif.size >= 13 && gif[0] == 'G'.code.toByte() && gif[1] == 'I'.code.toByte() && gif[2] == 'F'.code.toByte()
+
+    /** Where [gif]'s first frame (its image descriptor) starts, past any
+     *  extensions before it; null if there's none. */
+    private fun firstFrame(gif: ByteArray): Int? {
+        var i = 13 + colourTableSize(gif[10])
+        while (i < gif.size) {
+            when (gif[i].toInt() and 0xFF) {
+                0x21 -> i = skipSubBlocks(gif, i + 2) ?: return null                      // an extension
+                0x2C -> return i                                                          // a frame
+                else -> return null                                                       // the end
+            }
+        }
+        return null
+    }
+
+    /** The little-endian 16-bit number at [at]. */
+    private fun u16(b: ByteArray, at: Int): Int = (b[at].toInt() and 0xFF) or ((b[at + 1].toInt() and 0xFF) shl 8)
 
     /** The colour table a block's packed byte says follows it, in bytes. */
     private fun colourTableSize(packed: Byte): Int {
