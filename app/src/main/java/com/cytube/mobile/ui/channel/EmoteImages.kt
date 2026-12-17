@@ -1,11 +1,7 @@
 package com.cytube.mobile.ui.channel
 
 import android.content.Context
-import android.graphics.drawable.Animatable
-import android.graphics.drawable.Drawable
 import android.util.TypedValue
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -22,21 +18,9 @@ import kotlin.math.roundToInt
  */
 /** True where emotes should hold still: the chat while the lights are down
  *  (ChannelScreen), where they're behind a dark layer and animating them
- *  would only cost battery. See [HoldStill]. */
+ *  would only cost battery. A GIF shows its still frame there (see
+ *  SharedEmotes), so a Niconico comment can keep it moving over the video. */
 internal val LocalEmotesStill = compositionLocalOf { false }
-
-/**
- * Stops [drawable]'s animation (a GIF or animated WebP emote) on its current
- * frame while [LocalEmotesStill] says so, and starts it again after.
- */
-@Composable
-internal fun HoldStill(drawable: Drawable?) {
-    val still = LocalEmotesStill.current
-    LaunchedEffect(drawable, still) {
-        val animation = drawable as? Animatable ?: return@LaunchedEffect
-        if (still) animation.stop() else if (!animation.isRunning) animation.start()
-    }
-}
 
 internal object EmoteImages {
 

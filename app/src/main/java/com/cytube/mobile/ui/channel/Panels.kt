@@ -113,6 +113,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.compose.foundation.Image
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -128,6 +129,7 @@ import com.cytube.mobile.net.PlaylistItem
 import com.cytube.mobile.net.Poll
 import com.cytube.mobile.net.imageTagUrls
 import com.cytube.mobile.net.removeImageTags
+import com.cytube.mobile.net.resolveMediaUrl
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -223,7 +225,6 @@ private fun inlineEmotes(
     fx: Map<String, ChatHtml.EmoteFx> = emptyMap()
 ): Map<String, InlineTextContent> {
     if (urls.isEmpty()) return emptyMap()
-    val context = LocalContext.current
     val density = LocalDensity.current
     // Bumped when one of THIS row's own emotes loads a different shape from
     // the one its space was made with, so only this row re-lays-out with the
@@ -265,23 +266,16 @@ private fun inlineEmotes(
                     placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
                 )
             ) {
-                var drawable by remember { mutableStateOf<android.graphics.drawable.Drawable?>(null) }
-                HoldStill(drawable)
-                AsyncImage(
-                    model = EmoteImages.request(context, url, heightPx),
+                // One copy of the picture for every row and Niconico comment
+                // showing it (see SharedEmotes).
+                Image(
+                    painter = rememberSharedEmotePainter(url, heightPx) { shape ->
+                        EmoteAspect.record(url, shape)
+                        if (abs(plainRatio() - ratio) >= ASPECT_CHANGE) aspectVersion++
+                    },
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                    onSuccess = { state ->
-                        drawable = state.result.drawable
-                        val size = state.painter.intrinsicSize
-                        if (size.width > 0f && size.height > 0f &&
-                            size.width.isFinite() && size.height.isFinite()
-                        ) {
-                            EmoteAspect.record(url, size.width / size.height)
-                            if (abs(plainRatio() - ratio) >= ASPECT_CHANGE) aspectVersion++
-                        }
-                    }
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }
@@ -1708,7 +1702,8 @@ private fun EmoteTile(emote: Emote, tilePx: Int, onPick: (String) -> Unit, modif
         AsyncImage(
             model = remember(emote.image) {
                 ImageRequest.Builder(context)
-                    .data(emote.image)
+                    // As chat asks for it: an http one over https.
+                    .data(resolveMediaUrl(emote.image))
                     .size(Size(tilePx, tilePx))
                     .precision(Precision.INEXACT)
                     .build()
@@ -2486,17 +2481,48 @@ private fun PollRichText(
     )
     Column(modifier) {
         images.forEach { url ->
-            AsyncImage(
-                model = url,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).clip(RoundedCornerShape(8.dp))
-            )
+            PollPicture(url, linkColor)
             Spacer(Modifier.height(6.dp))
         }
         if (annotated.isNotEmpty()) {
             Text(animatedChatText(annotated, rendered.textFx), style = style, inlineContent = inline)
         }
+    }
+}
+
+/**
+ * A poll's picture, asked for as chat asks for any picture (resolveMediaUrl:
+ * an http one over https, as a browser does on CyTube's https page). One that
+ * doesn't load (gone, not a picture, a host that turns the app away) shows
+ * its address, to open, instead of an empty space.
+ */
+@Composable
+private fun PollPicture(url: String, linkColor: Color) {
+    val context = LocalContext.current
+    var failed by remember(url) { mutableStateOf(false) }
+    if (failed) {
+        val link = remember(url, linkColor) {
+            buildAnnotatedString {
+                append(url)
+                addLink(
+                    LinkAnnotation.Url(
+                        url,
+                        TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline))
+                    ) { openInBrowser(context, url) },
+                    0,
+                    url.length
+                )
+            }
+        }
+        Text(link, style = MaterialTheme.typography.bodyMedium)
+    } else {
+        AsyncImage(
+            model = resolveMediaUrl(url),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).clip(RoundedCornerShape(8.dp)),
+            onError = { failed = true }
+        )
     }
 }
 

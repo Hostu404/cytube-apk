@@ -808,6 +808,40 @@ object ChatHtml {
      */
     private val URL_PATTERN = Regex("https?://[^\\s<>\"']+")
 
+    /**
+     * [link] less the punctuation at its end that's almost never part of it:
+     * . , ! ? ; : and a ) or ] that closes nothing opened in it. One that does
+     * close a bracket in the address stays, as in Wikipedia's ".../Foo_(bar)",
+     * which used to lose it and open the wrong page.
+     */
+    internal fun trimLinkEnd(link: String): String {
+        var end = link.length
+        while (end > 0) {
+            val drop = when (link[end - 1]) {
+                '.', ',', '!', '?', ';', ':' -> true
+                ')' -> unclosed(link, end, '(', ')')
+                ']' -> unclosed(link, end, '[', ']')
+                else -> false
+            }
+            if (!drop) break
+            end--
+        }
+        return link.substring(0, end)
+    }
+
+    /** Whether the first [end] characters of [text] close more [close]
+     *  brackets than they [open]. */
+    private fun unclosed(text: String, end: Int, open: Char, close: Char): Boolean {
+        var depth = 0
+        for (i in 0 until end) {
+            when (text[i]) {
+                open -> depth++
+                close -> depth--
+            }
+        }
+        return depth < 0
+    }
+
     /** A link is only marked here (LINK_TAG), not drawn as one: its colour
      *  and underline are added afterwards (see withLinkColor), so one parse
      *  serves every caller whatever its theme, and hybrid chat, which wants
@@ -820,8 +854,7 @@ object ChatHtml {
         var last = 0
         for (m in URL_PATTERN.findAll(text)) {
             if (m.range.first > last) append(text.substring(last, m.range.first))
-            // Trailing punctuation is almost never part of the URL.
-            val url = m.value.trimEnd('.', ',', ')', ']', '!', '?', ';', ':')
+            val url = trimLinkEnd(m.value)
             pushStringAnnotation(LINK_TAG, url)
             append(url)
             pop()

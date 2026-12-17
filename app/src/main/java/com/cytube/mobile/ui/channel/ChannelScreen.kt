@@ -487,6 +487,10 @@ fun ChannelScreen(
         }
     }
 
+    // The channel left: its emotes' shared copies go now, not after their
+    // wait (see SharedEmotes).
+    DisposableEffect(Unit) { onDispose { SharedEmotes.trimIdleSoon() } }
+
     // Physical rotation drives fullscreen directly, the way a typical video
     // app behaves: turn the phone sideways and the video takes over; turn it
     // back and the normal layout returns. Only a genuine orientation change

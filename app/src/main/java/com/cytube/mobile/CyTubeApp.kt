@@ -15,6 +15,7 @@ import com.cytube.mobile.di.Graph
 import com.cytube.mobile.di.separate
 import com.cytube.mobile.player.BandwidthEstimate
 import com.cytube.mobile.player.YouTubeClients
+import com.cytube.mobile.ui.channel.SharedEmotes
 import com.cytube.mobile.ui.isTvDevice
 
 /**
@@ -46,6 +47,19 @@ class CyTubeApp : Application(), ImageLoaderFactory {
         // run doesn't have (not "Stay signed in"), taken back out. Also in
         // the background; nothing to do is one preferences read.
         WebViewLogin.startCheck(this)
+    }
+
+    // The app gone to the background, or Android short of memory: emote
+    // copies nothing shows go now (see SharedEmotes).
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) SharedEmotes.trimIdle()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        SharedEmotes.trimIdle()
     }
 
     override fun newImageLoader(): ImageLoader {

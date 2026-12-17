@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,14 +30,11 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.IntOffset
-import coil.compose.rememberAsyncImagePainter
-import coil.imageLoader
 import com.cytube.mobile.net.EmoteFrame
 import com.cytube.mobile.net.EmoteStyle
 import com.cytube.mobile.net.TextLook
@@ -70,21 +66,8 @@ private fun StyledEmote(
     heightPx: Int,
     onAspect: (String, Float) -> Unit
 ) {
-    val context = LocalContext.current
-    var drawable by remember { mutableStateOf<android.graphics.drawable.Drawable?>(null) }
-    HoldStill(drawable)
-    val painter = rememberAsyncImagePainter(
-        // The same request as a plain emote's, so one cached copy serves both.
-        model = EmoteImages.request(context, url, heightPx),
-        imageLoader = context.imageLoader,
-        onSuccess = { state ->
-            drawable = state.result.drawable
-            val size = state.painter.intrinsicSize
-            if (size.width > 0f && size.height > 0f && size.width.isFinite() && size.height.isFinite()) {
-                onAspect(url, size.width / size.height)
-            }
-        }
-    )
+    // The same shared copy as a plain emote's (see SharedEmotes).
+    val painter = rememberSharedEmotePainter(url, heightPx) { shape -> onAspect(url, shape) }
     val pxScale = heightPx / baseEmotePx.coerceAtLeast(1f)
 
     // When it first appeared, kept while it's scrolled off and back (a
@@ -97,7 +80,7 @@ private fun StyledEmote(
     val startedAt = rememberSaveable { SystemClock.uptimeMillis() }
     val now = remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
     val anim = style.animation
-    // Held still (no ticks) while LocalEmotesStill, like a GIF: see HoldStill.
+    // Held still (no ticks) while LocalEmotesStill, like a GIF (see SharedEmotes).
     val holdStill = LocalEmotesStill.current
     if (anim != null) {
         LaunchedEffect(anim, holdStill) {
