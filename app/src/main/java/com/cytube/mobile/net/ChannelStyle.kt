@@ -63,7 +63,16 @@ class ChannelStyle(
     val nameFlairs: NameFlairs = NameFlairs.NONE,
     /** How the classes it floats over the page move, by class (see
      *  Floater): falling snow, with the notice's flakes (see Snowfall). */
-    val floaters: Map<String, Floater> = emptyMap()
+    val floaters: Map<String, Floater> = emptyMap(),
+    /** What it adds to people's names in the user list, and how it draws
+     *  them there (.userlist-Name, its ::after): see NameFlair. */
+    val userListFlairs: NameFlairs = NameFlairs.NONE,
+    /** Its @keyframes, by name, for the channel's other stylesheets to use
+     *  (an animation can be in one and its keyframes in another). */
+    val keyframes: Map<String, List<CssKeyframe>> = emptyMap(),
+    /** Animations its rules name that it has no keyframes for: read again
+     *  with another stylesheet's, they may (see parse). */
+    val missingAnimations: Set<String> = emptySet()
 ) {
     companion object {
         val EMPTY = ChannelStyle(EmoteEffects.NONE, NameColors.NONE)
@@ -81,9 +90,11 @@ class ChannelStyle(
         }
 
         /** [base] is the address relative ones in it are relative to: the
-         *  stylesheet's own, or the channel page's for the channel's CSS. */
-        fun parse(css: String, base: String? = null): ChannelStyle =
-            runCatching { CssReader(css.take(MAX_CSS_CHARS), base).read() }
+         *  stylesheet's own, or the channel page's for the channel's CSS.
+         *  [sharedKeyframes]: the channel's other stylesheets' @keyframes,
+         *  for animations whose keyframes aren't in this one. */
+        fun parse(css: String, base: String? = null, sharedKeyframes: Map<String, List<CssKeyframe>> = emptyMap()): ChannelStyle =
+            runCatching { CssReader(css.take(MAX_CSS_CHARS), base, sharedKeyframes).read() }
             .getOrDefault(EMPTY)
     }
 }
@@ -357,37 +368,58 @@ class EmoteEffects(
     /** How many emotes a message shows at most, as the channel's script
      *  sets it (see ChannelScript.emotesPerMessage); null for no limit. */
     val emotesPerMessage: Int? = null
+,
+    /** Classes the CSS puts on lines of their own (display: block, flex,
+     *  grid…): a notice's <span class="announce-line">. */
+    val lineClasses: Set<String> = emptySet(),
+    /** Classes the CSS keeps within a line though their tag is a box
+     *  (display: inline, inline-block…). */
+    val inlineClasses: Set<String> = emptySet()
 ) {
     /** The same, with chat text drawn the channel's way ([looks]) or not. */
     fun withTextLooks(looks: Map<String, TextLook>, styled: Boolean): EmoteEffects =
-        if (looks == textLooks && styled == styledText) this
-        else EmoteEffects(modifiers, baseEmotePx, looks, styled, hiddenImages, emoteLimits, classFx, floating, emotesPerMessage)
+        if (looks == textLooks && styled == styledText) this else copy(textLooks = looks, styledText = styled)
 
     /** The same, with [limits] on emotes in a message. */
     fun withEmoteLimits(limits: List<EmoteLimit>): EmoteEffects =
-        if (limits == emoteLimits) this
-        else EmoteEffects(modifiers, baseEmotePx, textLooks, styledText, hiddenImages, limits, classFx, floating, emotesPerMessage)
+        if (limits == emoteLimits) this else copy(emoteLimits = limits)
 
     /** The same, with [fx] for emotes inside text with a class. */
     fun withClassFx(fx: Map<String, EmoteModifier>): EmoteEffects =
-        if (fx == classFx) this
-        else EmoteEffects(modifiers, baseEmotePx, textLooks, styledText, hiddenImages, emoteLimits, fx, floating, emotesPerMessage)
+        if (fx == classFx) this else copy(classFx = fx)
 
     /** The same, with [classes] left out as floating decoration. */
     fun withFloating(classes: Set<String>): EmoteEffects =
-        if (classes == floating) this
-        else EmoteEffects(modifiers, baseEmotePx, textLooks, styledText, hiddenImages, emoteLimits, classFx, classes, emotesPerMessage)
+        if (classes == floating) this else copy(floating = classes)
 
     /** The same, with [mods] as its modifiers: the channel's own and those
      *  of the stylesheets it links (see ChannelStyle.modifiersOf). */
     fun withModifiers(mods: Map<String, EmoteModifier>): EmoteEffects =
-        if (mods == modifiers) this
-        else EmoteEffects(mods, baseEmotePx, textLooks, styledText, hiddenImages, emoteLimits, classFx, floating, emotesPerMessage)
+        if (mods == modifiers) this else copy(modifiers = mods)
 
     /** The same, showing at most [limit] emotes a message (null for no limit). */
     fun withEmotesPerMessage(limit: Int?): EmoteEffects =
-        if (limit == emotesPerMessage) this
-        else EmoteEffects(modifiers, baseEmotePx, textLooks, styledText, hiddenImages, emoteLimits, classFx, floating, limit)
+        if (limit == emotesPerMessage) this else copy(emotesPerMessage = limit)
+
+    /** The same, with [line] and [inline] as the classes on lines of their
+     *  own and within a line. */
+    fun withLineClasses(line: Set<String>, inline: Set<String>): EmoteEffects =
+        if (line == lineClasses && inline == inlineClasses) this else copy(lineClasses = line, inlineClasses = inline)
+
+    private fun copy(
+        modifiers: Map<String, EmoteModifier> = this.modifiers,
+        textLooks: Map<String, TextLook> = this.textLooks,
+        styledText: Boolean = this.styledText,
+        emoteLimits: List<EmoteLimit> = this.emoteLimits,
+        classFx: Map<String, EmoteModifier> = this.classFx,
+        floating: Set<String> = this.floating,
+        emotesPerMessage: Int? = this.emotesPerMessage,
+        lineClasses: Set<String> = this.lineClasses,
+        inlineClasses: Set<String> = this.inlineClasses
+    ) = EmoteEffects(
+        modifiers, baseEmotePx, textLooks, styledText, hiddenImages, emoteLimits, classFx, floating,
+        emotesPerMessage, lineClasses, inlineClasses
+    )
 
     companion object {
         /** CyTube's own default cap for .channel-emote. */
@@ -404,9 +436,18 @@ class EmoteEffects(
  * As on the page, the name has to match exactly, capitals and all.
  */
 @Immutable
-data class HiddenMessages(val names: Set<String> = emptySet(), val prefixes: Set<String> = emptySet()) {
+data class HiddenMessages(
+    val names: Set<String> = emptySet(),
+    val prefixes: Set<String> = emptySet(),
+    /** Kinds of message it hides by their class (`.server-whisper {display:
+     *  none}`): a message's meta.addClass. */
+    val classes: Set<String> = emptySet()
+) {
     fun hides(username: String): Boolean =
         username in names || prefixes.any { username.startsWith(it) }
+
+    /** Whether it hides messages of this kind (ChatMessage.addClass). */
+    fun hidesKind(addClass: String?): Boolean = addClass != null && addClass in classes
 
     companion object {
         val NONE = HiddenMessages()
@@ -916,7 +957,11 @@ internal fun multiply(m: FloatArray, n: FloatArray): FloatArray {
 
 // ---- reading the CSS ----
 
-private class CssReader(css: String, private val base: String?) {
+private class CssReader(
+    css: String,
+    private val base: String?,
+    private val shared: Map<String, List<CssKeyframe>> = emptyMap()
+) {
     private val text = stripComments(css)
     private val keyframes = HashMap<String, List<CssKeyframe>>()
     private val rules = ArrayList<CssRule>()
@@ -924,6 +969,14 @@ private class CssReader(css: String, private val base: String?) {
      *  when the top-level rules set none. */
     private val nestedRules = ArrayList<CssRule>()
     private val imports = ArrayList<String>()
+    /** Animations named that no keyframes here or [shared] have. */
+    private val missing = HashSet<String>()
+
+    /** [name]'s keyframes: this stylesheet's, else another's. */
+    private fun framesOf(name: String): List<CssKeyframe>? =
+        keyframes[name] ?: shared[name] ?: run { if (missing.size < 100) missing += name; null }
+
+    private fun hasFrames(name: String) = name in keyframes || name in shared
 
     fun read(): ChannelStyle {
         collect()
@@ -937,6 +990,9 @@ private class CssReader(css: String, private val base: String?) {
         val hiddenNames = LinkedHashSet<String>()
         val hiddenPrefixes = LinkedHashSet<String>()
         val emoteLimits = ArrayList<EmoteLimit>()
+        val hiddenKinds = LinkedHashSet<String>()
+        val lineClasses = LinkedHashSet<String>()
+        val inlineClasses = LinkedHashSet<String>()
         val classEmotes = LinkedHashMap<String, MutableMap<String, String>>()
         val floating = LinkedHashSet<String>()
         val floaters = HashMap<String, Floater>()
@@ -969,7 +1025,19 @@ private class CssReader(css: String, private val base: String?) {
                     // Moved to the end, so a later shorthand or longhand is the later one.
                     for ((prop, value) in decls) { into.remove(prop); into[prop] = value }
                 }
+                // A class laid out as a box, or within a line, whatever its tag.
+                decls["display"]?.trim()?.lowercase()?.let { display ->
+                    LINE_CLASS.matchEntire(selector)?.groupValues?.get(1)?.let { cls ->
+                        when (display) {
+                            in BOX_DISPLAYS -> if (lineClasses.size < MAX_LINE_CLASSES) { lineClasses += cls; inlineClasses -= cls }
+                            in INLINE_DISPLAYS -> if (inlineClasses.size < MAX_LINE_CLASSES) { inlineClasses += cls; lineClasses -= cls }
+                        }
+                    }
+                }
                 if (hides) {
+                    HIDDEN_KIND.matchEntire(selector)?.groupValues?.get(1)?.let { cls ->
+                        if (!cls.startsWith("chat-msg-") && hiddenKinds.size < MAX_HIDDEN) hiddenKinds += cls
+                    }
                     if (emoteLimits.size < MAX_EMOTE_LIMITS) emoteLimitOf(selector)?.let(emoteLimits::add)
                     HIDDEN_IMAGE.matchEntire(selector)?.let { m ->
                         resolveMediaUrl(m.groupValues[2]).takeIf { it.isNotEmpty() && hiddenImages.size < MAX_HIDDEN }?.let(hiddenImages::add)
@@ -1052,18 +1120,23 @@ private class CssReader(css: String, private val base: String?) {
         return ChannelStyle(
             EmoteEffects(
                 modifiers, baseEmotePx, looks, hiddenImages = hiddenImages, emoteLimits = emoteLimits.distinct(),
-                classFx = classEmoteFx(classEmotes, baseEmotePx), floating = floating
+                classFx = classEmoteFx(classEmotes, baseEmotePx), floating = floating,
+                lineClasses = lineClasses, inlineClasses = inlineClasses
             ),
             nameColors,
             pageBackground = page ?: nestedPage,
             motdBackground = motd ?: nestedMotd,
             imports = imports.toList(),
-            hiddenMessages = HiddenMessages(hiddenNames, hiddenPrefixes),
+            hiddenMessages = HiddenMessages(hiddenNames, hiddenPrefixes, hiddenKinds),
             pageFilters = pageFilters.read(),
             // A person's name as the channel draws it, read as its other
             // text looks are (its animation from these keyframes).
             nameFlairs = flairs.read { decls -> runCatching { textLook(withVars(decls, vars)) }.getOrNull() },
-            floaters = floaters
+            floaters = floaters,
+            userListFlairs = flairs.readUserList { decls -> runCatching { textLook(withVars(decls, vars)) }.getOrNull() },
+            keyframes = keyframes.toMap(),
+            // Last: reading the rest above is what finds them.
+            missingAnimations = missing.toSet()
         )
     }
 
@@ -1102,13 +1175,13 @@ private class CssReader(css: String, private val base: String?) {
         val animations: List<Pair<String, Long>> = if (shorthand != null) {
             shorthand.split(TOP_LEVEL_COMMA).mapNotNull { part ->
                 val tokens = part.trim().split(WHITESPACE)
-                val name = tokens.firstOrNull { it in keyframes } ?: return@mapNotNull null
+                val name = tokens.firstOrNull(::hasFrames) ?: return@mapNotNull null
                 name to (tokens.firstNotNullOfOrNull(::time) ?: 0L)
             }
         } else {
             val names = (decls["animation-name"] ?: decls["-webkit-animation-name"]).orEmpty().split(',').map { it.trim() }
             val times = (decls["animation-duration"] ?: decls["-webkit-animation-duration"]).orEmpty().split(',').map { time(it.trim()) ?: 0L }
-            names.mapIndexedNotNull { i, n -> if (n in keyframes) n to (times.getOrNull(i) ?: times.lastOrNull() ?: 0L) else null }
+            names.mapIndexedNotNull { i, n -> if (hasFrames(n)) n to (times.getOrNull(i) ?: times.lastOrNull() ?: 0L) else null }
         }
         var fallMs = 0L
         var swayMs = 0L
@@ -1117,7 +1190,7 @@ private class CssReader(css: String, private val base: String?) {
         for ((name, ms) in animations) {
             var tx = 0f
             var turn = 0f
-            for (frame in keyframes[name].orEmpty()) {
+            for (frame in framesOf(name).orEmpty()) {
                 for (fn in frame.transform.orEmpty()) {
                     val v = fn.args.firstOrNull() ?: continue
                     when (fn.name) {
@@ -1359,7 +1432,7 @@ private class CssReader(css: String, private val base: String?) {
         }
         decls["animation-fill-mode"]?.let { forwards = it.contains("forwards") || it.contains("both") }
         decls["animation-direction"]?.let { alternate = it.contains("alternate") }
-        val frames = name?.let { keyframes[it] } ?: return null
+        val frames = name?.let(::framesOf) ?: return null
         val length = duration ?: return null
         if (frames.isEmpty() || length <= 0L) return null
         // Within reason: no faster than 20 changes a second, no longer than
@@ -1440,6 +1513,15 @@ private val CLASS_EMOTE = Regex(
 
 /** At most this many classes' emote effects are kept. */
 private const val MAX_CLASS_FX = 300
+
+/** A kind of chat message, by its class: .server-whisper. */
+private val HIDDEN_KIND = Regex("^(?:#messagebuffer[ >])?(?:div|span)?\\.([\\w-]+)$")
+
+/** A class on its own, in the notice or chat or anywhere. */
+private val LINE_CLASS = Regex("^(?:(?:#motd|#motdwrap|#messagebuffer)[ >])?(?:div|span|a|p|li|ul|section)?\\.([\\w-]+)$")
+private val BOX_DISPLAYS = setOf("block", "flex", "grid", "list-item", "table", "flow-root")
+private val INLINE_DISPLAYS = setOf("inline", "inline-block", "inline-flex", "inline-grid", "inline-table")
+private const val MAX_LINE_CLASSES = 300
 
 /** A class on its own (.snowflake, div.snowflake2). */
 private val FLOAT_CLASS = Regex("^(?:div|span|p|i)?\\.([\\w-]+)$")

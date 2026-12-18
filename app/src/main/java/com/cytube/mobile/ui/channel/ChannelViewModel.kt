@@ -159,13 +159,18 @@ internal fun ChannelUiState.hidesMessagesFrom(username: String): Boolean =
     (isIgnoredName(username, ignored) || hiddenMessages.hides(username)) &&
         !username.equals(localUser, ignoreCase = true)
 
+/** True when [msg] is hidden: its sender's are (see hidesMessagesFrom), or
+ *  the channel's CSS hides its kind (a server whisper, say). */
+internal fun ChannelUiState.hidesMessage(msg: ChatMessage): Boolean =
+    hidesMessagesFrom(msg.username) || hiddenMessages.hidesKind(msg.addClass)
+
 /** This state with [hidden] as whose messages the channel's CSS hides, and
  *  everything from them taken out, as [withIgnored] does. */
 internal fun ChannelUiState.withHiddenMessages(hidden: HiddenMessages): ChannelUiState {
     if (hidden == hiddenMessages) return this
     val next = copy(hiddenMessages = hidden)
     return next.copy(
-        messages = messages.removingAll { next.hidesMessagesFrom(it.username) },
+        messages = messages.removingAll { next.hidesMessage(it) },
         unreadPm = unreadPm?.without { next.hidesMessagesFrom(it) }
     )
 }
@@ -223,6 +228,9 @@ data class ChannelUiState(
     val chatFilters: ChatFilters = ChatFilters.NONE,
     /** What they add to people's names in chat (see NameFlair). */
     val nameFlairs: NameFlairs = NameFlairs.NONE,
+    /** What they add to people's names in the user list, and how they draw
+     *  them there (see NameFlair). */
+    val userListFlairs: NameFlairs = NameFlairs.NONE,
     /** Snow the channel's notice and CSS make fall over its page, drawn
      *  lightly behind the chat (see Snowfall); null for none. */
     val snowfall: Snowfall? = null,
@@ -455,6 +463,12 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
      *  website; the CSS being sent again otherwise doesn't fetch them again.
      *  One that failed is kept as it was last read, else as EMPTY. */
     private val linkedStyles = HashMap<String, ChannelStyle>()
+    /** The channel's own CSS, and the linked stylesheets' as fetched: read
+     *  again when one's animations turn out to have their keyframes in
+     *  another (see shareKeyframes). */
+    private var ownCss: String = ""
+    private val linkedCss = HashMap<String, String>()
+    private var keyframesJob: Job? = null
     /** Which of [linkedStyles] have been fetched since the latest join. */
     private val linkedFresh = HashSet<String>()
     private var linkedStylesJob: Job? = null
@@ -547,16 +561,25 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         // channel's own last, so its own are the ones kept.
         val classFx = styles.asReversed().fold(emptyMap<String, EmoteModifier>()) { all, style -> all + style.effects.classFx }
         val floating = styles.flatMapTo(HashSet()) { it.effects.floating }
+        // Classes on lines of their own, or within one: the channel's own last.
+        val lineClasses = HashSet<String>()
+        val inlineClasses = HashSet<String>()
+        for (style in styles.asReversed()) {
+            lineClasses -= style.effects.inlineClasses; lineClasses += style.effects.lineClasses
+            inlineClasses -= style.effects.lineClasses; inlineClasses += style.effects.inlineClasses
+        }
         val effects = ownStyle.effects.withTextLooks(looks, styled).withEmoteLimits(limits).withClassFx(classFx)
             .withFloating(floating)
             // Emote modifiers wherever the channel keeps them, its own last.
             .withModifiers(ChannelStyle.modifiersOf(styles.asReversed()))
             // A limit on emotes its script sets (window.EMOTESPERLINE).
             .withEmotesPerMessage(ChannelScript.emotesPerMessage(channelScript))
+            .withLineClasses(lineClasses, inlineClasses)
         fun sameAs(now: EmoteEffects) = now.modifiers == effects.modifiers && now.baseEmotePx == effects.baseEmotePx &&
             now.styledText == effects.styledText && now.textLooks == effects.textLooks &&
             now.emoteLimits == effects.emoteLimits && now.classFx == effects.classFx && now.floating == effects.floating &&
-            now.emotesPerMessage == effects.emotesPerMessage
+            now.emotesPerMessage == effects.emotesPerMessage && now.lineClasses == effects.lineClasses &&
+            now.inlineClasses == effects.inlineClasses
         // A switch still being got ready is for older styles.
         textStylesJob?.cancel()
         val shown = _state.value
@@ -599,6 +622,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                     // Relative addresses in it are relative to it. One that
                     // can't be fetched again keeps the copy read before.
                     if (css != null) {
+                        linkedCss[url] = css
                         linkedStyles[url] = withContext(Dispatchers.Default) { ChannelStyle.parse(css, url) }
                     } else if (url !in linkedStyles) {
                         linkedStyles[url] = ChannelStyle.EMPTY
@@ -613,6 +637,34 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         refreshBackdrop()
         refreshTextStyles()
         refreshNameLooks()
+        shareKeyframes()
+    }
+
+    /**
+     * A stylesheet can name an animation whose @keyframes are in another of
+     * the channel's (an imported one, say): reads any such again with the
+     * keyframes of them all, as the page has them all at once, then works
+     * the looks out again. Each only once for what it was missing.
+     */
+    private fun shareKeyframes() {
+        if (keyframesJob?.isActive == true) return
+        val sheets = listOf<String?>(null) + linkedAddresses().filter { it in linkedStyles }
+        fun styleOf(url: String?) = if (url == null) ownStyle else linkedStyles[url]
+        val all = HashMap<String, List<CssKeyframe>>()
+        for (url in sheets) styleOf(url)?.keyframes?.forEach { (name, frames) -> all.putIfAbsent(name, frames) }
+        val stale = sheets.filter { url -> styleOf(url)?.missingAnimations?.any { it in all } == true }
+        if (stale.isEmpty()) return
+        keyframesJob = viewModelScope.launch {
+            val page = pageAddress()
+            for (url in stale) {
+                val css = if (url == null) ownCss else linkedCss[url] ?: continue
+                val again = withContext(Dispatchers.Default) { ChannelStyle.parse(css, url ?: page, all) }
+                if (url == null) { if (css == ownCss) ownStyle = again } else linkedStyles[url] = again
+            }
+            refreshBackdrop()
+            refreshTextStyles()
+            refreshNameLooks()
+        }
     }
 
     /** Name colours and flair, and the colour filters over the chat, from
@@ -623,9 +675,10 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         val names = sheets.fold(NameColors.NONE) { all, sheet -> all.then(sheet.nameColors) }
         val filters = ChatFilters.of(sheets.map { it.pageFilters })
         val flairs = sheets.fold(NameFlairs.NONE) { all, sheet -> all.then(sheet.nameFlairs) }
+        val listFlairs = sheets.fold(NameFlairs.NONE) { all, sheet -> all.then(sheet.userListFlairs) }
         update { s ->
-            if (s.nameColors == names && s.chatFilters == filters && s.nameFlairs == flairs) s
-            else s.copy(nameColors = names, chatFilters = filters, nameFlairs = flairs)
+            if (s.nameColors == names && s.chatFilters == filters && s.nameFlairs == flairs && s.userListFlairs == listFlairs) s
+            else s.copy(nameColors = names, chatFilters = filters, nameFlairs = flairs, userListFlairs = listFlairs)
         }
         refreshSnow()
     }
@@ -1262,6 +1315,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                                 ChannelHeader.scriptStylesheets(event.js)
                         }
                         ownStyle = style
+                        ownCss = event.css
                         channelScript = event.js
                         scriptStylesheets = sheets
                         cssReceived = true
@@ -2919,7 +2973,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
             val s = _state.value
             for (item in batch) {
                 if (item !is ChatInboxItem.Message) continue
-                if (s.hidesMessagesFrom(item.message.username)) continue
+                if (s.hidesMessage(item.message)) continue
                 runCatching {
                     val rendered = ChatHtml.prewarm(
                         raw = item.message.html,
@@ -2978,7 +3032,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                         // (and so never fly or highlight). Checked after the
                         // dedupe above, so a reconnect's replay of their old
                         // messages stays hidden if they're unignored later.
-                        if (s.hidesMessagesFrom(m.username)) continue
+                        if (s.hidesMessage(m)) continue
                         accepted += m
                         if (m.isPm) s = s.copy(unreadPm = nextUnreadPm(s, m))
                     }

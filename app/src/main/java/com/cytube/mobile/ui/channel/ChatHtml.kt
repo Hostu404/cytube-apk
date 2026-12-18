@@ -429,8 +429,8 @@ object ChatHtml {
                     // line, or at the end of one before a box (or of a box).
                     if (!ctx.lineHasContent) text = text.trimStart()
                     val next = child.nextSibling()
-                    val endsLine = if (next == null) child.parent()?.normalName() in LINE_TAGS
-                    else next is Element && next.normalName() in LINE_TAGS
+                    val endsLine = if (next == null) child.parent()?.let { isLineBox(it, ctx.effects) } == true
+                    else next is Element && isLineBox(next, ctx.effects)
                     if (endsLine) text = text.trimEnd()
                     if (text.isEmpty()) continue
                     if (text.isNotBlank()) beforeContent(builder, ctx)
@@ -443,7 +443,7 @@ object ChatHtml {
                     if (ctx.effects.floating.isNotEmpty() && child.classNames().any { it in ctx.effects.floating }) continue
                     // A box on the page (a paragraph, a heading, a list item)
                     // is on lines of its own here too.
-                    val box = child.normalName() in LINE_TAGS
+                    val box = isLineBox(child, ctx.effects)
                     if (box) startLine(builder, ctx)
                     // The channel's look for it (a filter's class, or the style
                     // and colour written on it), around whatever the tag does.
@@ -682,6 +682,14 @@ object ChatHtml {
         "h3", "h4", "h5", "h6", "tr", "hr", "pre", "header", "footer", "article", "aside", "nav",
         "figure", "figcaption", "dl", "dt", "dd", "address", "main", "form", "fieldset", "caption"
     )
+
+    /** Whether [el] is on lines of its own: a box by its tag (unless the
+     *  CSS keeps its class within a line), or by its class's display. */
+    private fun isLineBox(el: Element, effects: EmoteEffects): Boolean {
+        val classes = if (effects.lineClasses.isEmpty() && effects.inlineClasses.isEmpty()) emptySet() else el.classNames()
+        if (classes.any { it in effects.lineClasses }) return true
+        return el.normalName() in LINE_TAGS && classes.none { it in effects.inlineClasses }
+    }
 
     /** Headings a little bigger than the text around them, as on the page. */
     private val HEADING_SIZES = mapOf("h1" to 1.25.em, "h2" to 1.15.em)

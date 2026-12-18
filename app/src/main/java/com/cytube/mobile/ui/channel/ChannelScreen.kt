@@ -1638,6 +1638,7 @@ fun ChannelScreen(
                     users = state.users,
                     nameColors = state.nameColors,
                     colorFilter = state.chatFilters.userList,
+                    userListFlairs = state.userListFlairs,
                     localName = state.localUser,
                     onStartPm = if (state.localUser != null) {
                         { name -> onStartPm(name); openPanel = null }

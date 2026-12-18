@@ -111,6 +111,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.Image
@@ -2095,7 +2096,11 @@ private fun ChatRow(
         Text(
             text = shown,
             inlineContent = if (namePrefix != null && flairInline.isNotEmpty()) inline + flairInline else inline,
-            style = aligned(MaterialTheme.typography.bodyMedium),
+            // The channel's look for this person's messages, if it has one
+            // (its own colours in the text still win, as on the page).
+            style = aligned(MaterialTheme.typography.bodyMedium).let { base ->
+                flair?.messageLook?.let { base.merge(ChatHtml.styleOf(it)) } ?: base
+            },
             onTextLayout = { layout = it },
             modifier = Modifier
                 .pointerInput(hit, usernameClickable) {
@@ -2634,7 +2639,10 @@ fun UsersPanel(
     nameColors: NameColors = NameColors.NONE,
     /** A colour filter the channel's CSS puts over its user list, as a 4x5
      *  colour matrix (see ChatFilters); null for none. */
-    colorFilter: List<Float>? = null
+    colorFilter: List<Float>? = null,
+    /** What the channel's CSS adds to people's names here, and how it draws
+     *  them (.userlist-Name: see NameFlair). */
+    userListFlairs: NameFlairs = NameFlairs.NONE
 ) {
     if (users.isEmpty()) {
         EmptyPanel("No users listed.", modifier)
@@ -2681,14 +2689,42 @@ fun UsersPanel(
                         it.copy(fontWeight = FontWeight.Bold)
                     } else it
                 }
+                // As the channel draws this person here, with what it adds
+                // (a title after the name, say); not while ignored, which
+                // is drawn as ever.
+                val listFlair = remember(user.name, userListFlairs, isIgnored) {
+                    if (isIgnored) null else userListFlairs.forName(user.name)
+                }
+                val listInline = rememberFlairInline(listFlair, heightSp = 14f)
+                val look = listFlair?.look
+                val shownName = remember(user.name, listFlair, background) {
+                    buildAnnotatedString {
+                        if (listFlair != null && listFlair.before.isNotEmpty()) {
+                            withStyle(SpanStyle(fontSize = 0.85.em)) { appendFlair(listFlair.before, 'b', background) }
+                            append(" ")
+                        }
+                        if (look != null) withStyle(ChatHtml.styleOf(look)) { append(user.name) } else append(user.name)
+                        if (listFlair != null && listFlair.after.isNotEmpty()) {
+                            append(" ")
+                            withStyle(SpanStyle(fontSize = 0.85.em)) { appendFlair(listFlair.after, 'a', background) }
+                        }
+                    }
+                }
+                // An away name drawn in the channel's colour fades as a whole.
+                val fadeAway = user.afk && look != null
                 Text(
-                    user.name,
+                    shownName,
+                    inlineContent = listInline,
                     // Crossed out, as the website shows someone ignored.
                     style = if (isIgnored) {
                         nameStyle.copy(textDecoration = TextDecoration.LineThrough)
                     } else nameStyle,
-                    color = if (isIgnored) nameColor.copy(alpha = nameColor.alpha * 0.5f) else nameColor,
-                    modifier = Modifier.weight(1f)
+                    color = when {
+                        isIgnored -> nameColor.copy(alpha = nameColor.alpha * 0.5f)
+                        fadeAway -> nameColor.copy(alpha = 1f)
+                        else -> nameColor
+                    },
+                    modifier = Modifier.weight(1f).then(if (fadeAway) Modifier.alpha(0.5f) else Modifier)
                 )
                 rankLabel(user.rank)?.let {
                     Text(it, style = MaterialTheme.typography.labelSmall,
