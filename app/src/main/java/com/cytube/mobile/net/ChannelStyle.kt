@@ -60,13 +60,25 @@ class ChannelStyle(
      *  ChatFilters, which puts them together with the linked stylesheets'). */
     val pageFilters: PageFilters = PageFilters.NONE,
     /** What it adds to people's names in chat (see NameFlair). */
-    val nameFlairs: NameFlairs = NameFlairs.NONE
+    val nameFlairs: NameFlairs = NameFlairs.NONE,
+    /** How the classes it floats over the page move, by class (see
+     *  Floater): falling snow, with the notice's flakes (see Snowfall). */
+    val floaters: Map<String, Floater> = emptyMap()
 ) {
     companion object {
         val EMPTY = ChannelStyle(EmoteEffects.NONE, NameColors.NONE)
 
         /** CSS longer than this is cut off before parsing. */
         private const val MAX_CSS_CHARS = 200_000
+
+        /** Emote modifiers from [sheets], in the order the page has them
+         *  (the channel's own CSS last, so its own win): a channel whose
+         *  effects are in a stylesheet it imports or links has them too. */
+        fun modifiersOf(sheets: List<ChannelStyle>): Map<String, EmoteModifier> {
+            val withAny = sheets.filter { it.effects.modifiers.isNotEmpty() }
+            if (withAny.size <= 1) return withAny.firstOrNull()?.effects?.modifiers ?: emptyMap()
+            return withAny.fold(emptyMap()) { all, sheet -> all + sheet.effects.modifiers }
+        }
 
         /** [base] is the address relative ones in it are relative to: the
          *  stylesheet's own, or the channel page's for the channel's CSS. */
@@ -251,7 +263,8 @@ data class TextLook(
      *  text is cut out of (background-clip: text). */
     val gradient: List<Int>? = null,
     /** Its colour changing over time (a rainbow): keyframes that set the
-     *  colour, or turn its hue. */
+     *  colour, or turn its hue; or its glow moving (keyframes that set its
+     *  text-shadow). */
     val animation: CssAnimation? = null
 ) {
     /** These, with [under]'s for whatever these don't set. */
@@ -268,8 +281,21 @@ data class TextLook(
         animation ?: under.animation
     )
 
-    /** Whether its colour changes over time (see [colorAt]). */
+    /** Whether its colour or glow changes over time (see [colorAt] and
+     *  [shadowAt]). */
     val animatesColor: Boolean get() = animation != null
+
+    private val shadowPoints by lazy { animation?.points({ it.shadow }, shadow ?: NO_SHADOW).orEmpty() }
+
+    /** Its glow [elapsedMs] into its animation; null when it has none that
+     *  moves its glow. */
+    fun shadowAt(elapsedMs: Long): TextShadow? {
+        val anim = animation ?: return null
+        val progress = anim.progressAt(elapsedMs) ?: return null
+        return anim.valueAt(progress, shadowPoints) { a, b, t ->
+            TextShadow(lerpArgb(a.color, b.color, t), a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.blur + (b.blur - a.blur) * t)
+        }
+    }
 
     private val colorPoints by lazy { animation?.points({ it.color }, color ?: WHITE).orEmpty() }
     private val huePoints by lazy {
@@ -289,6 +315,7 @@ data class TextLook(
 
     companion object {
         private const val WHITE = 0xFFFFFFFF.toInt()
+        private val NO_SHADOW = TextShadow(0, 0f, 0f, 0f)
     }
 }
 
@@ -317,17 +344,50 @@ class EmoteEffects(
     val hiddenImages: Set<String> = emptySet(),
     /** The channel's own limits on emotes in a message (see EmoteLimit);
      *  empty for none, and every emote shows. */
-    val emoteLimits: List<EmoteLimit> = emptyList()
+    val emoteLimits: List<EmoteLimit> = emptyList(),
+    /** How emotes inside text with a class are drawn (`.dogflip img
+     *  {animation: …}`: what a chat filter's `<span class="dogflip">` does
+     *  to the emotes in it), by class, as modifiers. */
+    val classFx: Map<String, EmoteModifier> = emptyMap(),
+    /** Classes the CSS takes off the page and keeps moving (position:
+     *  fixed, with an endless animation): falling snow and the like, which
+     *  floats over the website rather than sitting in the text, so the
+     *  notice and chat leave them out. */
+    val floating: Set<String> = emptySet(),
+    /** How many emotes a message shows at most, as the channel's script
+     *  sets it (see ChannelScript.emotesPerMessage); null for no limit. */
+    val emotesPerMessage: Int? = null
 ) {
     /** The same, with chat text drawn the channel's way ([looks]) or not. */
     fun withTextLooks(looks: Map<String, TextLook>, styled: Boolean): EmoteEffects =
         if (looks == textLooks && styled == styledText) this
-        else EmoteEffects(modifiers, baseEmotePx, looks, styled, hiddenImages, emoteLimits)
+        else EmoteEffects(modifiers, baseEmotePx, looks, styled, hiddenImages, emoteLimits, classFx, floating, emotesPerMessage)
 
     /** The same, with [limits] on emotes in a message. */
     fun withEmoteLimits(limits: List<EmoteLimit>): EmoteEffects =
         if (limits == emoteLimits) this
-        else EmoteEffects(modifiers, baseEmotePx, textLooks, styledText, hiddenImages, limits)
+        else EmoteEffects(modifiers, baseEmotePx, textLooks, styledText, hiddenImages, limits, classFx, floating, emotesPerMessage)
+
+    /** The same, with [fx] for emotes inside text with a class. */
+    fun withClassFx(fx: Map<String, EmoteModifier>): EmoteEffects =
+        if (fx == classFx) this
+        else EmoteEffects(modifiers, baseEmotePx, textLooks, styledText, hiddenImages, emoteLimits, fx, floating, emotesPerMessage)
+
+    /** The same, with [classes] left out as floating decoration. */
+    fun withFloating(classes: Set<String>): EmoteEffects =
+        if (classes == floating) this
+        else EmoteEffects(modifiers, baseEmotePx, textLooks, styledText, hiddenImages, emoteLimits, classFx, classes, emotesPerMessage)
+
+    /** The same, with [mods] as its modifiers: the channel's own and those
+     *  of the stylesheets it links (see ChannelStyle.modifiersOf). */
+    fun withModifiers(mods: Map<String, EmoteModifier>): EmoteEffects =
+        if (mods == modifiers) this
+        else EmoteEffects(mods, baseEmotePx, textLooks, styledText, hiddenImages, emoteLimits, classFx, floating, emotesPerMessage)
+
+    /** The same, showing at most [limit] emotes a message (null for no limit). */
+    fun withEmotesPerMessage(limit: Int?): EmoteEffects =
+        if (limit == emotesPerMessage) this
+        else EmoteEffects(modifiers, baseEmotePx, textLooks, styledText, hiddenImages, emoteLimits, classFx, floating, limit)
 
     companion object {
         /** CyTube's own default cap for .channel-emote. */
@@ -431,7 +491,9 @@ data class CssKeyframe(
     val filter: List<CssFn>? = null,
     val opacity: Float? = null,
     /** Its text colour (ARGB), for a chat text colour animation. */
-    val color: Int? = null
+    val color: Int? = null,
+    /** Its text's glow or shadow (text-shadow), for a glow that moves. */
+    val shadow: TextShadow? = null
 )
 
 data class CssAnimation(
@@ -875,15 +937,38 @@ private class CssReader(css: String, private val base: String?) {
         val hiddenNames = LinkedHashSet<String>()
         val hiddenPrefixes = LinkedHashSet<String>()
         val emoteLimits = ArrayList<EmoteLimit>()
+        val classEmotes = LinkedHashMap<String, MutableMap<String, String>>()
+        val floating = LinkedHashSet<String>()
+        val floaters = HashMap<String, Floater>()
         val pageFilters = PageFilterReader()
         val flairs = NameFlairReader()
         for ((selectors, decls, important) in rules) {
+            // Fixed to the screen and moving for ever: decoration, not text.
+            val floats = decls["position"]?.lowercase() == "fixed" &&
+                FLOAT_ANIMATION_PROPS.any { decls[it]?.contains("infinite", ignoreCase = true) == true }
+            if (floats) {
+                val floater = runCatching { floaterOf(decls) }.getOrNull()
+                for (selector in selectors) {
+                    FLOAT_CLASS.matchEntire(selector)?.let {
+                        if (floating.size < MAX_FLOATING) {
+                            floating += it.groupValues[1]
+                            if (floater != null) floaters[it.groupValues[1]] = floater
+                        }
+                    }
+                }
+            }
             (decls["filter"] ?: decls["-webkit-filter"])?.let { filter ->
                 pageFilters.add(selectors, filter, "filter" in important || "-webkit-filter" in important)
             }
             val hides = decls["display"] == "none"
             for (selector in selectors) {
                 flairs.add(selector, decls)
+                CLASS_EMOTE.matchEntire(selector)?.groupValues?.get(1)?.let { cls ->
+                    if (cls in NOT_TEXT_CLASSES || NOT_TEXT_PREFIXES.any { cls.startsWith(it) }) return@let
+                    val into = classEmotes[cls] ?: if (classEmotes.size < MAX_CLASS_FX) LinkedHashMap<String, String>().also { classEmotes[cls] = it } else return@let
+                    // Moved to the end, so a later shorthand or longhand is the later one.
+                    for ((prop, value) in decls) { into.remove(prop); into[prop] = value }
+                }
                 if (hides) {
                     if (emoteLimits.size < MAX_EMOTE_LIMITS) emoteLimitOf(selector)?.let(emoteLimits::add)
                     HIDDEN_IMAGE.matchEntire(selector)?.let { m ->
@@ -965,14 +1050,20 @@ private class CssReader(css: String, private val base: String?) {
         } else null to null
         val looks = runCatching { textLooks(vars) }.getOrDefault(emptyMap())
         return ChannelStyle(
-            EmoteEffects(modifiers, baseEmotePx, looks, hiddenImages = hiddenImages, emoteLimits = emoteLimits.distinct()),
+            EmoteEffects(
+                modifiers, baseEmotePx, looks, hiddenImages = hiddenImages, emoteLimits = emoteLimits.distinct(),
+                classFx = classEmoteFx(classEmotes, baseEmotePx), floating = floating
+            ),
             nameColors,
             pageBackground = page ?: nestedPage,
             motdBackground = motd ?: nestedMotd,
             imports = imports.toList(),
             hiddenMessages = HiddenMessages(hiddenNames, hiddenPrefixes),
             pageFilters = pageFilters.read(),
-            nameFlairs = flairs.read()
+            // A person's name as the channel draws it, read as its other
+            // text looks are (its animation from these keyframes).
+            nameFlairs = flairs.read { decls -> runCatching { textLook(withVars(decls, vars)) }.getOrNull() },
+            floaters = floaters
         )
     }
 
@@ -1000,6 +1091,72 @@ private class CssReader(css: String, private val base: String?) {
         return looks
     }
 
+    /** How a floating class ([decls]: fixed, endlessly animated) moves, as
+     *  snow: its slow animation the fall, one that moves it sideways or
+     *  turns it the sway (see Floater). Within sensible bounds, whatever the
+     *  CSS says. */
+    private fun floaterOf(decls: Map<String, String>): Floater {
+        // Its animations, by name and length: the shorthand's, or the
+        // longhands' lists.
+        val shorthand = decls["animation"] ?: decls["-webkit-animation"]
+        val animations: List<Pair<String, Long>> = if (shorthand != null) {
+            shorthand.split(TOP_LEVEL_COMMA).mapNotNull { part ->
+                val tokens = part.trim().split(WHITESPACE)
+                val name = tokens.firstOrNull { it in keyframes } ?: return@mapNotNull null
+                name to (tokens.firstNotNullOfOrNull(::time) ?: 0L)
+            }
+        } else {
+            val names = (decls["animation-name"] ?: decls["-webkit-animation-name"]).orEmpty().split(',').map { it.trim() }
+            val times = (decls["animation-duration"] ?: decls["-webkit-animation-duration"]).orEmpty().split(',').map { time(it.trim()) ?: 0L }
+            names.mapIndexedNotNull { i, n -> if (n in keyframes) n to (times.getOrNull(i) ?: times.lastOrNull() ?: 0L) else null }
+        }
+        var fallMs = 0L
+        var swayMs = 0L
+        var swayPx = 0f
+        var tilt = 0f
+        for ((name, ms) in animations) {
+            var tx = 0f
+            var turn = 0f
+            for (frame in keyframes[name].orEmpty()) {
+                for (fn in frame.transform.orEmpty()) {
+                    val v = fn.args.firstOrNull() ?: continue
+                    when (fn.name) {
+                        "translatex", "translate", "translate3d" -> tx = maxOf(tx, abs(v.number))
+                        "rotate", "rotatez" -> turn = maxOf(turn, abs(v.degrees()))
+                    }
+                }
+            }
+            if ((tx > 0f || turn > 0f) && swayMs == 0L) {
+                swayMs = ms; swayPx = tx; tilt = turn
+            } else if (ms > fallMs) {
+                fallMs = ms
+            }
+        }
+        return Floater(
+            fallMs = (if (fallMs > 0L) fallMs else DEFAULT_FALL_MS).coerceIn(MIN_FALL_MS, MAX_FALL_MS),
+            swayPx = swayPx.takeIf { it.isFinite() }?.coerceAtMost(MAX_SWAY_PX) ?: 0f,
+            swayMs = if (swayMs > 0L) swayMs.coerceIn(MIN_SWAY_MS, MAX_SWAY_MS) else 0L,
+            tiltDeg = tilt.takeIf { it.isFinite() }?.coerceAtMost(MAX_TILT_DEG) ?: 0f,
+            color = decls["color"]?.let(::cssColor)
+        )
+    }
+
+    /** How the emotes inside text with each class are drawn, as modifiers
+     *  that act on them (see EmoteEffects.classFx): only what draws them
+     *  differently, and not what moves them out of the line. */
+    private fun classEmoteFx(byClass: Map<String, Map<String, String>>, baseEmotePx: Float): Map<String, EmoteModifier> {
+        val out = HashMap<String, EmoteModifier>()
+        for ((cls, decls) in byClass) {
+            val outOfLine = decls.containsKey("z-index") || decls.containsKey("bottom") || decls.containsKey("top") ||
+                decls["position"].let { it == "absolute" || it == "fixed" }
+            if (outOfLine) continue
+            val style = runCatching { style(decls, baseEmotePx) }.getOrNull() ?: continue
+            if (style == EmoteStyle()) continue
+            out[cls] = EmoteModifier(name = ".$cls", hidden = false, stacks = false, target = style)
+        }
+        return out
+    }
+
     /** What of [decls] chat text can show, its colour animation included;
      *  null for nothing. */
     private fun textLook(decls: Map<String, String>): TextLook? {
@@ -1007,7 +1164,7 @@ private class CssReader(css: String, private val base: String?) {
         // the hue of one it has.
         val look = textLookOf(decls) ?: TextLook()
         val anim = animation(decls)?.takeIf { a ->
-            a.keyframes.any { it.color != null } ||
+            a.keyframes.any { it.color != null || it.shadow != null } ||
                 (look.color != null && a.keyframes.any { k -> k.filter?.any { it.name == "hue-rotate" } == true })
         }
         return look.copy(animation = anim).takeIf { it != TextLook() }
@@ -1140,13 +1297,14 @@ private class CssReader(css: String, private val base: String?) {
             val filter = decls["filter"]?.let(::functions)
             val opacity = decls["opacity"]?.let(::amount)
             val color = decls["color"]?.let(::parseColorAlpha)
+            val shadow = decls["text-shadow"]?.let(::textShadow)
             for (sel in selector.split(',')) {
                 val offset = when (val s = sel.trim().lowercase()) {
                     "from" -> 0f
                     "to" -> 1f
                     else -> s.removeSuffix("%").toFloatOrNull()?.div(100f)
                 } ?: continue
-                frames.add(CssKeyframe(offset.coerceIn(0f, 1f), transform, filter, opacity, color))
+                frames.add(CssKeyframe(offset.coerceIn(0f, 1f), transform, filter, opacity, color, shadow))
             }
         }
         return frames.sortedBy { it.offset }
@@ -1272,6 +1430,30 @@ private val NAME_CLASS = Regex(
         "(?:span|div)?\\.userlist_(siteadmin|owner|op|guest|item)" +
         "((?:[ >](?:strong|span)?\\.username|[ >]strong)?)$"
 )
+
+/** The emotes inside text with a class (group 1): .dogflip img,
+ *  span.brody .channel-emote, #messagebuffer .x img.channel-emote. */
+private val CLASS_EMOTE = Regex(
+    "^(?:(?:#messagebuffer|#chatwrap|div|span|p)[ >])*(?:span|div|p|strong|b|em|i|font|marquee)?" +
+        "\\.([\\w-]+)[ >](?:img\\.channel-emote|\\.channel-emote|img)$"
+)
+
+/** At most this many classes' emote effects are kept. */
+private const val MAX_CLASS_FX = 300
+
+/** A class on its own (.snowflake, div.snowflake2). */
+private val FLOAT_CLASS = Regex("^(?:div|span|p|i)?\\.([\\w-]+)$")
+private val FLOAT_ANIMATION_PROPS = listOf(
+    "animation", "-webkit-animation", "animation-iteration-count", "-webkit-animation-iteration-count"
+)
+private const val MAX_FLOATING = 50
+private const val DEFAULT_FALL_MS = 12_000L
+private const val MIN_FALL_MS = 3_000L
+private const val MAX_FALL_MS = 60_000L
+private const val MIN_SWAY_MS = 1_000L
+private const val MAX_SWAY_MS = 30_000L
+private const val MAX_SWAY_PX = 200f
+private const val MAX_TILT_DEG = 60f
 
 /** A rule: its selectors, its declarations, and which of those are
  *  !important. */

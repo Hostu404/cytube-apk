@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import com.cytube.mobile.net.TextLook
+import com.cytube.mobile.net.TextShadow
 import com.cytube.mobile.net.cssColor
 import com.cytube.mobile.net.inlineTextLook
 import com.cytube.mobile.net.overArgb
@@ -109,6 +110,21 @@ object ChatHtml {
         /** Assigns each spoiler span encountered its index, in document
          *  order. */
         var spoilerIndex = 0
+
+        /** The effect the classes of the text it's inside give its emotes
+         *  (see EmoteEffects.classFx); null for none. */
+        var classFx: EmoteModifier? = null
+
+        /** Something shows on the current line (see startLine). */
+        var lineHasContent = false
+
+        /** Emotes drawn so far, for the channel script's limit (see
+         *  EmoteEffects.emotesPerMessage). */
+        var emotesDrawn = 0
+
+        /** A box (a paragraph, a heading) just ended: whatever shows next
+         *  starts a new line (see beforeContent). */
+        var pendingBreak = false
 
         /** True once any emote has been left out for being past the
          *  channel's own limit (see EmoteLimit). */
@@ -403,17 +419,47 @@ object ChatHtml {
                         text = text.trimStart()
                         if (text.isNotEmpty()) ctx.swallowLeadingSpace = false
                     }
+                    // After a box: what's next starts a new line, without
+                    // the space between the two.
+                    if (ctx.pendingBreak) {
+                        if (text.isBlank()) continue
+                        text = text.trimStart()
+                    }
+                    // No spaces where the page shows none: at the start of a
+                    // line, or at the end of one before a box (or of a box).
+                    if (!ctx.lineHasContent) text = text.trimStart()
+                    val next = child.nextSibling()
+                    val endsLine = if (next == null) child.parent()?.normalName() in LINE_TAGS
+                    else next is Element && next.normalName() in LINE_TAGS
+                    if (endsLine) text = text.trimEnd()
+                    if (text.isEmpty()) continue
+                    if (text.isNotBlank()) beforeContent(builder, ctx)
                     if (ctx.inHiddenSpoiler) builder.append(text)
                     else builder.appendLinkified(text)
                 }
                 is Element -> {
+                    // Floating decoration (falling snow), which the website
+                    // draws over the page, not in the text: left out.
+                    if (ctx.effects.floating.isNotEmpty() && child.classNames().any { it in ctx.effects.floating }) continue
+                    // A box on the page (a paragraph, a heading, a list item)
+                    // is on lines of its own here too.
+                    val box = child.normalName() in LINE_TAGS
+                    if (box) startLine(builder, ctx)
                     // The channel's look for it (a filter's class, or the style
                     // and colour written on it), around whatever the tag does.
                     // Never inside a hidden spoiler: a colour would show it.
                     val pushed = if (ctx.inHiddenSpoiler || !ctx.effects.styledText) 0
                     else lookOf(child, ctx)?.let { pushLook(it, builder, ctx) } ?: 0
+                    // What its classes do to the emotes inside it, as a
+                    // chat filter's <span class="dogflip"> does on the page.
+                    val outerFx = ctx.classFx
+                    classFxOf(child, ctx.effects)?.let { ctx.classFx = it }
                     when (child.tagName().lowercase()) {
-                        "br" -> builder.append("\n")
+                        "br" -> {
+                            builder.append("\n")
+                            ctx.lineHasContent = false
+                            ctx.pendingBreak = false
+                        }
 
                         // Never rendered, and never worth recursing into: their
                         // text content isn't meant to be read (script) or is
@@ -434,7 +480,8 @@ object ChatHtml {
                             val drawsEffects = ctx.showImages && !ctx.dropImages && !ctx.inHiddenSpoiler
                             // Past the channel's own limit on emotes in a
                             // message, if it has one: left out, as there.
-                            val limited = limitHides(child, ctx.effects.emoteLimits)
+                            val limited = limitHides(child, ctx.effects.emoteLimits) ||
+                                (isEmote && ctx.effects.emotesPerMessage?.let { ctx.emotesDrawn >= it } == true)
                             when {
                                 ctx.dropImages -> Unit
                                 // A picture the channel's CSS hides by its
@@ -489,7 +536,7 @@ object ChatHtml {
                                         }
                                     }
                                 }
-                                src.isBlank() -> if (alt.isNotBlank()) builder.append(alt)
+                                src.isBlank() -> if (alt.isNotBlank()) appendVisible(builder, ctx, alt)
                                 // A picture from the channel's own image folder,
                                 // where its emotes live: its scripts' (a rolled
                                 // Pokémon, say), shown as a picture like before.
@@ -497,6 +544,7 @@ object ChatHtml {
                                     ctx.emotes.inChannelImageFolder(src) -> {
                                     flushStack(builder, ctx)
                                     if (!limited) {
+                                        beforeContent(builder, ctx)
                                         ctx.images.add(src)
                                         builder.pushStringAnnotation(PICTURE_TAG, src)
                                         builder.appendInlineContent(src, alt.ifBlank { "[image]" })
@@ -516,11 +564,12 @@ object ChatHtml {
                                         .takeIf { it.startsWith("http:", ignoreCase = true) } ?: src
                                     when {
                                         // Inline bytes, not a link anyone could open.
-                                        link.startsWith("data:", ignoreCase = true) -> builder.append(alt.ifBlank { "[image]" })
-                                        ctx.inHiddenSpoiler -> builder.append(link)
+                                        link.startsWith("data:", ignoreCase = true) -> appendVisible(builder, ctx, alt.ifBlank { "[image]" })
+                                        ctx.inHiddenSpoiler -> appendVisible(builder, ctx, link)
                                         // Its <a> already makes it a link.
-                                        child.parents().any { it.normalName() == "a" } -> builder.append(link)
+                                        child.parents().any { it.normalName() == "a" } -> appendVisible(builder, ctx, link)
                                         else -> {
+                                            beforeContent(builder, ctx)
                                             builder.pushStringAnnotation(LINK_TAG, link)
                                             builder.append(link)
                                             builder.pop()
@@ -536,9 +585,13 @@ object ChatHtml {
                                     ctx.droppedEmote = true
                                     ctx.swallowLeadingSpace = true
                                 }
-                                ctx.showImages && ctx.inHiddenSpoiler -> builder.append(alt.ifBlank { "[emote]" })
+                                ctx.showImages && ctx.inHiddenSpoiler -> appendVisible(builder, ctx, alt.ifBlank { "[emote]" })
+                                // Inside text whose class draws its emotes
+                                // its own way.
+                                drawsEffects && ctx.classFx != null ->
+                                    appendFx(builder, ctx, ctx.classFx!!, listOf(src), alt.ifBlank { "[emote]" })
                                 ctx.showImages -> appendEmote(builder, ctx, src, alt.ifBlank { "[emote]" })
-                                else -> builder.append(alt.ifBlank { "[emote]" })
+                                else -> appendVisible(builder, ctx, alt.ifBlank { "[emote]" })
                             }
                         }
 
@@ -555,6 +608,18 @@ object ChatHtml {
                         "u" -> styled(SpanStyle(textDecoration = TextDecoration.Underline), child, builder, ctx)
                         "code" -> styled(SpanStyle(fontFamily = FontFamily.Monospace), child, builder, ctx)
 
+                        "h1", "h2", "h3", "h4", "h5", "h6" -> styled(
+                            SpanStyle(fontWeight = FontWeight.Bold, fontSize = HEADING_SIZES[child.normalName()] ?: TextUnit.Unspecified),
+                            child, builder, ctx
+                        )
+
+                        // As the page lists them: a bullet, or its number.
+                        "li" -> {
+                            val numbered = child.parent()?.normalName() == "ol"
+                            appendVisible(builder, ctx, if (numbered) "${child.elementSiblingIndex() + 1}. " else "• ")
+                            walk(child, builder, ctx)
+                        }
+
                         "span", "div", "p" -> {
                             val cls = child.className()
                             when {
@@ -568,7 +633,9 @@ object ChatHtml {
 
                         else -> walk(child, builder, ctx)
                     }
+                    ctx.classFx = outerFx
                     repeat(pushed) { builder.pop() }
+                    if (box && ctx.lineHasContent) ctx.pendingBreak = true
                 }
             }
         }
@@ -598,8 +665,49 @@ object ChatHtml {
         return look
     }
 
+    /** The emote effect of [el]'s classes (the last that has one), if any. */
+    private fun classFxOf(el: Element, effects: EmoteEffects): EmoteModifier? {
+        if (effects.classFx.isEmpty()) return null
+        val classes = el.className()
+        if (classes.isEmpty()) return null
+        return classes.split(' ').lastOrNull { it in effects.classFx }?.let { effects.classFx[it] }
+    }
+
     /** Elements the page draws as boxes rather than within a line. */
     private val BLOCK_TAGS = setOf("div", "p", "center", "section", "details", "summary", "h1", "h2", "marquee", "blockquote", "ul", "ol", "li", "table")
+
+    /** Boxes, and the rest the page puts on lines of their own: what starts
+     *  a new line here (see startLine). */
+    private val LINE_TAGS = BLOCK_TAGS + setOf(
+        "h3", "h4", "h5", "h6", "tr", "hr", "pre", "header", "footer", "article", "aside", "nav",
+        "figure", "figcaption", "dl", "dt", "dd", "address", "main", "form", "fieldset", "caption"
+    )
+
+    /** Headings a little bigger than the text around them, as on the page. */
+    private val HEADING_SIZES = mapOf("h1" to 1.25.em, "h2" to 1.15.em)
+
+    /** A box begins: on a new line, if anything shows on this one. */
+    private fun startLine(builder: AnnotatedString.Builder, ctx: RenderCtx) {
+        if (ctx.lineHasContent) {
+            builder.append("\n")
+            ctx.lineHasContent = false
+        }
+        ctx.pendingBreak = false
+    }
+
+    /** Something is about to show: on a new line if a box just ended. */
+    private fun beforeContent(builder: AnnotatedString.Builder, ctx: RenderCtx) {
+        if (ctx.pendingBreak) {
+            builder.append("\n")
+            ctx.pendingBreak = false
+        }
+        ctx.lineHasContent = true
+    }
+
+    private fun appendVisible(builder: AnnotatedString.Builder, ctx: RenderCtx, text: String) {
+        beforeContent(builder, ctx)
+        builder.append(text)
+    }
 
     /** Pushes [look]'s style (and, for a colour that changes over time, its
      *  TEXT_FX_TAG); returns how many to pop. */
@@ -634,6 +742,14 @@ object ChatHtml {
     /** [argb], one of [look]'s colours (or a moment of its animation), made
      *  readable on what it sits on (see readableArgb). */
     fun readableColor(look: TextLook, argb: Int): Int = readableArgb(argb, backgroundOf(look))
+
+    /** How [look] draws text (its colour made readable here): for text
+     *  drawn outside a message, a name the channel styles, say. */
+    fun styleOf(look: TextLook): SpanStyle = spanStyleOf(look)
+
+    /** A channel's text-shadow, as Compose draws it. */
+    fun shadowOf(shadow: TextShadow): Shadow =
+        Shadow(Color(shadow.color), Offset(shadow.x * CSS_PX, shadow.y * CSS_PX), shadow.blur * CSS_PX)
 
     /** One of the channel's CSS px on screen. */
     private val CSS_PX: Float = runCatching { android.content.res.Resources.getSystem().displayMetrics.density }
@@ -673,6 +789,8 @@ object ChatHtml {
      *  shortcode so tapping the emote can insert the same text the emote
      *  picker would, not the image URL. */
     private fun appendEmote(builder: AnnotatedString.Builder, ctx: RenderCtx, src: String, code: String) {
+        beforeContent(builder, ctx)
+        ctx.emotesDrawn++
         ctx.images.add(src)
         builder.pushStringAnnotation(EMOTE_TAG, code)
         builder.appendInlineContent(src, code)
@@ -688,6 +806,8 @@ object ChatHtml {
         urls: List<String>,
         code: String
     ) {
+        beforeContent(builder, ctx)
+        ctx.emotesDrawn++
         val id = (listOf(FX_PREFIX + modifier.name) + urls).joinToString(FX_SEPARATOR)
         ctx.fx[id] = EmoteFx(modifier, urls, ctx.effects.baseEmotePx)
         ctx.images.add(id)

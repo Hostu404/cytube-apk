@@ -127,6 +127,7 @@ import com.cytube.mobile.net.MediaTypes
 import com.cytube.mobile.net.NameColors
 import com.cytube.mobile.net.NameFlair
 import com.cytube.mobile.net.NameFlairs
+import com.cytube.mobile.net.Snowfall
 import com.cytube.mobile.net.PlaylistItem
 import com.cytube.mobile.net.Poll
 import com.cytube.mobile.net.imageTagUrls
@@ -362,6 +363,9 @@ fun ChatPanel(
     chatFilter: List<Float>? = null,
     /** What the channel's CSS adds to people's names (see NameFlair). */
     nameFlairs: NameFlairs = NameFlairs.NONE,
+    /** Snow the channel makes fall over its page, drawn lightly behind the
+     *  messages (see SnowLayer); null for none. Never over video. */
+    snowfall: Snowfall? = null,
     /** Someone's messages in a row under their name once (Settings, phone
      *  only); off, each has its own name and time. */
     groupMessages: Boolean = false,
@@ -653,6 +657,7 @@ fun ChatPanel(
     // or, over video, down their side by themselves.
     val messageList: @Composable (Modifier) -> Unit = { listModifier ->
         Box(listModifier) {
+        if (snowfall != null && !overVideo) SnowLayer(snowfall, Modifier.matchParentSize())
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize()
@@ -1815,13 +1820,22 @@ internal fun chatNamePrefix(
     }
 }
 
-/** [shown], with [flair]'s before and after it. */
+/** [shown], with [flair]'s before and after it, drawn as the channel draws
+ *  this person's name if it does (a colour or glow it animates is marked as
+ *  the first of nameFx's, see animatedChatText). */
 private fun AnnotatedString.Builder.appendNameWithFlair(shown: String, flair: NameFlair?, background: Color) {
     if (flair != null && flair.before.isNotEmpty()) {
         appendFlair(flair.before, 'b', background)
         append(" ")
     }
-    append(shown)
+    val look = flair?.look
+    if (look == null) {
+        append(shown)
+    } else {
+        if (look.animatesColor) pushStringAnnotation(ChatHtml.TEXT_FX_TAG, "0")
+        withStyle(ChatHtml.styleOf(look)) { append(shown) }
+        if (look.animatesColor) pop()
+    }
     if (flair != null && flair.after.isNotEmpty()) {
         append(" ")
         appendFlair(flair.after, 'a', background)
@@ -2022,6 +2036,8 @@ private fun ChatRow(
         } else null
     }
     val flairInline = rememberFlairInline(if (continuesGroup) null else flair)
+    // A name whose colour or glow the channel animates (see appendNameWithFlair).
+    val nameFx = remember(flair) { flair?.look?.takeIf { it.animatesColor }?.let { listOf(it) } ?: emptyList() }
     val header = remember(continuesGroup, shownName, nameColor, msg.timestamp, msg.isPm, overVideo, flair) {
         if (continuesGroup || overVideo) {
             null
@@ -2056,7 +2072,7 @@ private fun ChatRow(
             // after clickable so it grows the tap target: short names were
             // easy to miss otherwise.
             Text(
-                header,
+                if (nameFx.isEmpty()) header else animatedChatText(header, nameFx, animateText),
                 inlineContent = flairInline,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
@@ -2073,7 +2089,8 @@ private fun ChatRow(
         // matched against [hit], whose places are the same. Over video, both
         // start with the name.
         val animated = animatedChatText(text, rendered.textFx, animateText)
-        val shown = if (namePrefix == null) animated else remember(namePrefix, animated) { namePrefix + animated }
+        val prefixShown = namePrefix?.let { if (nameFx.isEmpty()) it else animatedChatText(it, nameFx, animateText) }
+        val shown = if (prefixShown == null) animated else remember(prefixShown, animated) { prefixShown + animated }
         val hit = if (namePrefix == null) text else remember(namePrefix, text) { namePrefix + text }
         Text(
             text = shown,

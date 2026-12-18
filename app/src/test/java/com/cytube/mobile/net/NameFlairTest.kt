@@ -83,4 +83,34 @@ class NameFlairTest {
             flair(""".chat-msg-Bob .username::after {content: "a" attr(title) counter(x) "b"}""", "Bob")!!.after
         )
     }
+
+    @Test fun aNameInItsOwnColours() {
+        val gold = flair(""".chat-msg-Bob .username {color: #ffd700}""", "Bob")!!
+        assertEquals(0xFFFFD700.toInt(), gold.look!!.color)
+        assertTrue(gold.before.isEmpty() && gold.after.isEmpty() && gold.replacement == null)
+        // A gradient cut out of it, a glow, or a colour that changes.
+        val gradient = flair(
+            """.chat-msg-Bob strong.username {background: linear-gradient(to right, red, blue); -webkit-background-clip: text; color: transparent}""",
+            "Bob"
+        )!!.look!!
+        assertEquals(listOf(0xFFFF0000.toInt(), 0xFF0000FF.toInt()), gradient.gradient)
+        assertEquals(
+            TextShadow(0xFF00FFFF.toInt(), 0f, 0f, 6f),
+            flair("""#messagebuffer .chat-msg-Bob span:nth-child(2) {text-shadow: 0 0 6px #0ff}""", "Bob")!!.look!!.shadow
+        )
+        val rainbow = flair(
+            """.chat-msg-Bob .username {animation: hue 2s infinite linear} @keyframes hue {0% {color: red} 100% {color: blue}}""",
+            "Bob"
+        )!!.look!!
+        assertTrue(rainbow.animatesColor)
+        assertEquals(0xFFFF0000.toInt(), rainbow.colorAt(0L))
+        // With a cake as well, and for everyone whose name starts so.
+        val both = flair(""".chat-msg-Bob .username {color: red} .chat-msg-Bob .username::after {content: "🎂"}""", "Bob")!!
+        assertEquals(0xFFFF0000.toInt(), both.look!!.color)
+        assertEquals(listOf(FlairPart.Text("🎂")), both.after)
+        assertEquals(0xFF00FF00.toInt(), flair("""div[class^='chat-msg-Bot'] .username {color: #0f0}""", "Bot7")!!.look!!.color)
+        // Other people's names, and everyone's, aren't this.
+        assertNull(flair(""".chat-msg-Bob .username {color: red}""", "Ann"))
+        assertNull(flair(""".username {color: red}""", "Bob"))
+    }
 }

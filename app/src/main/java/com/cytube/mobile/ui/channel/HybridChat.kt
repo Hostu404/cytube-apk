@@ -6,7 +6,6 @@ import android.view.KeyEvent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -47,6 +46,8 @@ import androidx.compose.runtime.LongState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -422,16 +423,22 @@ internal fun nextFadeDue(messages: List<ChatMessage>, now: Long): Long? {
  */
 @Composable
 internal fun rememberMentionGlow(msg: ChatMessage): State<Float> {
-    val glow = remember(msg.seq) {
+    // By the clock, not an animation: with the phone's animations off, an
+    // animation would end at once and take the glow with it.
+    fun glowNow(): Float {
+        if (msg.receivedAt <= 0L) return 0f
         val age = SystemClock.elapsedRealtime() - msg.receivedAt
-        Animatable(if (msg.receivedAt > 0L && age in 0 until MENTION_GLOW_MS) 1f - age.toFloat() / MENTION_GLOW_MS else 0f)
+        if (age !in 0 until MENTION_GLOW_MS) return 0f
+        return 1f - LinearOutSlowInEasing.transform(age.toFloat() / MENTION_GLOW_MS)
     }
-    LaunchedEffect(glow) {
-        if (glow.value > 0f) {
-            glow.animateTo(0f, tween((glow.value * MENTION_GLOW_MS).roundToInt(), easing = LinearOutSlowInEasing))
+    val glow = remember(msg.seq) { mutableFloatStateOf(glowNow()) }
+    LaunchedEffect(msg.seq) {
+        while (glow.floatValue > 0f) {
+            withFrameMillis { }
+            glow.floatValue = glowNow()
         }
     }
-    return glow.asState()
+    return glow
 }
 
 /**

@@ -872,6 +872,8 @@ fun ChannelScreen(
                             highlightName = state.localUser,
                             chatFilter = state.chatFilters.messages,
                             nameFlairs = state.nameFlairs,
+                            // Snow, with channel backgrounds on in Settings.
+                            snowfall = state.snowfall.takeIf { state.channelBackgrounds },
                             nameColors = state.nameColors,
                             coolingDown = state.chatCoolingDown,
                             // As TV's chat view: nothing in the list to stop on,
@@ -1068,6 +1070,8 @@ fun ChannelScreen(
                             onCancelPm = onCancelPm,
                             chatFilter = state.chatFilters.messages,
                             nameFlairs = state.nameFlairs,
+                            // Snow, with channel backgrounds on in Settings.
+                            snowfall = state.snowfall.takeIf { state.channelBackgrounds },
                             nameColors = state.nameColors,
                             groupMessages = state.groupChat,
                             sentChat = if (state.messageRecall) state.sentChat else SentChat.EMPTY,
@@ -1523,6 +1527,8 @@ fun ChannelScreen(
                 onCancelPm = onCancelPm,
                 chatFilter = state.chatFilters.messages,
                 nameFlairs = state.nameFlairs,
+                // Snow, with channel backgrounds on in Settings.
+                snowfall = state.snowfall.takeIf { state.channelBackgrounds },
                 nameColors = state.nameColors,
                 groupMessages = state.groupChat,
                 sentChat = if (state.messageRecall) state.sentChat else SentChat.EMPTY,

@@ -223,6 +223,9 @@ data class ChannelUiState(
     val chatFilters: ChatFilters = ChatFilters.NONE,
     /** What they add to people's names in chat (see NameFlair). */
     val nameFlairs: NameFlairs = NameFlairs.NONE,
+    /** Snow the channel's notice and CSS make fall over its page, drawn
+     *  lightly behind the chat (see Snowfall); null for none. */
+    val snowfall: Snowfall? = null,
     val showEmotes: Boolean = true,
     /** Mirrors the Settings toggle (off by default, same as Settings);
      *  MainActivity reads this (via PlaybackHost) to decide whether leaving
@@ -540,10 +543,20 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         else styles.asReversed().fold(emptyMap<String, TextLook>()) { all, style -> all + style.effects.textLooks }
         // A limit on emotes in a message from any of them (see EmoteLimit).
         val limits = styles.flatMap { it.effects.emoteLimits }.distinct()
-        val effects = ownStyle.effects.withTextLooks(looks, styled).withEmoteLimits(limits)
-        fun sameAs(now: EmoteEffects) = now.modifiers === effects.modifiers && now.baseEmotePx == effects.baseEmotePx &&
+        // What a class does to the emotes in it, from any of them: the
+        // channel's own last, so its own are the ones kept.
+        val classFx = styles.asReversed().fold(emptyMap<String, EmoteModifier>()) { all, style -> all + style.effects.classFx }
+        val floating = styles.flatMapTo(HashSet()) { it.effects.floating }
+        val effects = ownStyle.effects.withTextLooks(looks, styled).withEmoteLimits(limits).withClassFx(classFx)
+            .withFloating(floating)
+            // Emote modifiers wherever the channel keeps them, its own last.
+            .withModifiers(ChannelStyle.modifiersOf(styles.asReversed()))
+            // A limit on emotes its script sets (window.EMOTESPERLINE).
+            .withEmotesPerMessage(ChannelScript.emotesPerMessage(channelScript))
+        fun sameAs(now: EmoteEffects) = now.modifiers == effects.modifiers && now.baseEmotePx == effects.baseEmotePx &&
             now.styledText == effects.styledText && now.textLooks == effects.textLooks &&
-            now.emoteLimits == effects.emoteLimits
+            now.emoteLimits == effects.emoteLimits && now.classFx == effects.classFx && now.floating == effects.floating &&
+            now.emotesPerMessage == effects.emotesPerMessage
         // A switch still being got ready is for older styles.
         textStylesJob?.cancel()
         val shown = _state.value
@@ -613,6 +626,28 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         update { s ->
             if (s.nameColors == names && s.chatFilters == filters && s.nameFlairs == flairs) s
             else s.copy(nameColors = names, chatFilters = filters, nameFlairs = flairs)
+        }
+        refreshSnow()
+    }
+
+    private var snowJob: Job? = null
+
+    /** Works out again the snow the channel's notice and CSS (and the
+     *  stylesheets it links) make fall, off the main thread (a notice can be
+     *  long). Not on TV, where the chat has no room for it. */
+    private fun refreshSnow() {
+        snowJob?.cancel()
+        val floaters = if (isTv) emptyMap()
+        else (listOf(ownStyle) + linkedAddresses().mapNotNull { linkedStyles[it] }).asReversed()
+            .fold(emptyMap<String, Floater>()) { all, sheet -> all + sheet.floaters }
+        val motd = _state.value.motd
+        if (floaters.isEmpty() || motd.isBlank()) {
+            update { s -> if (s.snowfall == null) s else s.copy(snowfall = null) }
+            return
+        }
+        snowJob = viewModelScope.launch {
+            val snow = withContext(Dispatchers.Default) { Snowfall.from(motd, floaters) }
+            update { s -> if (s.snowfall == snow) s else s.copy(snowfall = snow) }
         }
     }
 
@@ -1248,6 +1283,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                     update { it.copy(motd = event.html) }
                     motdReceived = true
                     refreshBackdrop()
+                    refreshSnow()
                 }
 
                 is CyTubeEvent.PollOpened -> {

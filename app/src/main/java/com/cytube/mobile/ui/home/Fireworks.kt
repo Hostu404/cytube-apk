@@ -1,6 +1,5 @@
 package com.cytube.mobile.ui.home
 
-import android.provider.Settings
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -16,7 +15,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.cytube.mobile.ui.theme.maIsLight
 import kotlinx.coroutines.delay
@@ -35,17 +33,12 @@ import kotlin.time.Duration.Companion.milliseconds
  * New Year's fireworks, from 23:59 on New Year's Eve to 00:05 on New Year's Day by the phone's own
  * clock: little pixel-art ones (in Prince's size of pixel, whether he's there or not) going up in the
  * home search bar's empty space after its hint. Kept small and quiet: one or two at a time, a second
- * or two apart, only while the bar's empty and not being typed in, only with the page on screen, and
- * not at all with the phone's animations off. The rest of the year there's just a check, a minute
- * apart at most while the page is open, for when they're due.
+ * or two apart, only while the bar's empty and not being typed in, and only with the page on screen;
+ * with the phone's animations off too, as the channel snow. The rest of the year there's just a
+ * check, a minute apart at most while the page is open, for when they're due.
  */
 @Composable
 internal fun NewYearFireworks(shown: Boolean, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val animations = remember {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
-    }
-    if (!animations) return
     val time = rememberFireworksTime()
     if (time && shown) FireworksShow(modifier)
 }

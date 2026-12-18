@@ -198,8 +198,17 @@ internal fun animatedChatText(text: AnnotatedString, fx: List<TextLook>, animate
             append(text)
             for (range in ranges) {
                 val look = range.item.toIntOrNull()?.let { fx.getOrNull(it) } ?: continue
-                val color = look.colorAt(elapsed) ?: continue
-                addStyle(SpanStyle(color = Color(ChatHtml.readableColor(look, color))), range.start, range.end)
+                // Its colour, its glow, or both, as they are now.
+                val color = look.colorAt(elapsed)
+                val shadow = look.shadowAt(elapsed)
+                if (color == null && shadow == null) continue
+                addStyle(
+                    SpanStyle(
+                        color = color?.let { Color(ChatHtml.readableColor(look, it)) } ?: Color.Unspecified,
+                        shadow = shadow?.let(ChatHtml::shadowOf)
+                    ),
+                    range.start, range.end
+                )
             }
         }
     }

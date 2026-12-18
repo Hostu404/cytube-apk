@@ -78,4 +78,15 @@ class EmoteLimitTest {
         // A limit of three on a line of five: the three shown are big.
         assertEquals(3, render(".channel-emote:nth-of-type(n+4) {display: none}", "/e1 /e2 /e3 /e4 /e5").soloEmoteCount)
     }
+
+    @Test fun theLimitTheChannelsScriptSets() {
+        val emotes = EmoteSet.from(names.map { Emote(name = it, image = "https://files.example/${it.drop(1)}.png", source = "") })
+        fun shownWith(limit: Int?) = ChatHtml.render(
+            raw = names.joinToString(" "), greentext = false, linkColor = Color.Unspecified, showImages = true,
+            emotes = emotes.withEffects(emotes.effects.withEmotesPerMessage(limit))
+        ).imageUrls.size
+        assertEquals(6, shownWith(null))
+        assertEquals(3, shownWith(3))
+        assertEquals(0, shownWith(0))
+    }
 }

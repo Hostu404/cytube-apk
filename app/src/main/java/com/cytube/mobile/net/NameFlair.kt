@@ -9,7 +9,8 @@ import androidx.compose.runtime.Immutable
  * empty ::before), and the name the website shows instead where the CSS
  * hides theirs and puts text in its place (`.chat-msg-Name .username
  * {display: none}` with `.chat-msg-Name span:nth-child(2)::before
- * {content: "Other: "}`).
+ * {content: "Other: "}`); and how it draws the name itself, a VIP's in
+ * gold, or a glow or rainbow (`.chat-msg-Name .username {color: gold}`).
  *
  * Read from rules for one person's messages (.chat-msg-Name, as for hidden
  * messages, or everyone's whose name starts so), on the name (.username,
@@ -23,7 +24,10 @@ data class NameFlair(
     val before: List<FlairPart> = emptyList(),
     val after: List<FlairPart> = emptyList(),
     /** The name the website shows instead; null to show theirs. */
-    val replacement: String? = null
+    val replacement: String? = null,
+    /** How the name itself is drawn (its colour, a gradient, a glow, a
+     *  colour or glow that changes); null for as usual. */
+    val look: TextLook? = null
 )
 
 @Immutable
@@ -72,6 +76,8 @@ internal class NameFlairReader {
         var nameBefore: List<FlairPart>? = null
         var nameAfter: List<FlairPart>? = null
         var hidesName = false
+        /** What the rules for the name itself say, later ones last. */
+        var lookDecls: LinkedHashMap<String, String>? = null
     }
 
     private val byName = LinkedHashMap<String, Draft>()
@@ -94,6 +100,12 @@ internal class NameFlairReader {
         if (decls["display"] == "none") {
             HIDDEN_NAME.matchEntire(selector)?.let { h -> draftFor(h.groupValues[1], "")?.hidesName = true }
         }
+        NAME_LOOK.matchEntire(selector)?.let { l ->
+            val draft = draftFor(l.groupValues[1], l.groupValues[2]) ?: return
+            val into = draft.lookDecls ?: LinkedHashMap<String, String>().also { draft.lookDecls = it }
+            // Moved to the end, so a later shorthand or longhand is the later one.
+            for ((prop, value) in decls) { into.remove(prop); into[prop] = value }
+        }
     }
 
     private fun draftFor(name: String, prefix: String): Draft? = when {
@@ -102,17 +114,20 @@ internal class NameFlairReader {
         else -> null
     }
 
-    fun read(): NameFlairs {
+    /** [lookOf] reads the rules for a name itself as a TextLook, as the
+     *  stylesheet's own text looks are read. */
+    fun read(lookOf: (Map<String, String>) -> TextLook? = { null }): NameFlairs {
         val names = HashMap<String, NameFlair>()
-        for ((name, draft) in byName) flairOf(draft)?.let { names[name] = it }
+        for ((name, draft) in byName) flairOf(draft, lookOf)?.let { names[name] = it }
         // Longest first: the most particular one wins, as the later, more
         // specific rule would.
         val prefixes = byPrefix.entries.sortedByDescending { it.key.length }
-            .mapNotNull { (prefix, draft) -> flairOf(draft)?.let { prefix to it } }
+            .mapNotNull { (prefix, draft) -> flairOf(draft, lookOf)?.let { prefix to it } }
         return if (names.isEmpty() && prefixes.isEmpty()) NameFlairs.NONE else NameFlairs(names, prefixes)
     }
 
-    private fun flairOf(d: Draft): NameFlair? {
+    private fun flairOf(d: Draft, lookOf: (Map<String, String>) -> TextLook?): NameFlair? {
+        val look = d.lookDecls?.let(lookOf)
         // The app puts its own space between a name and its flair.
         fun trimmed(parts: List<FlairPart>) = parts.mapNotNull { p ->
             if (p is FlairPart.Text) p.text.trim().takeIf { it.isNotEmpty() }?.let { p.copy(text = it) } else p
@@ -128,12 +143,13 @@ internal class NameFlairReader {
                 return NameFlair(
                     before = before.filterIsInstance<FlairPart.Picture>(),
                     after = after.filterIsInstance<FlairPart.Picture>(),
-                    replacement = text.take(MAX_FLAIR_TEXT)
+                    replacement = text.take(MAX_FLAIR_TEXT),
+                    look = look
                 )
             }
         }
-        if (before.isEmpty() && after.isEmpty()) return null
-        return NameFlair(before, after)
+        if (before.isEmpty() && after.isEmpty() && look == null) return null
+        return NameFlair(before, after, look = look)
     }
 }
 
@@ -147,6 +163,15 @@ private val FLAIR = Regex(
         """((?:[ >](?:span(?::nth-child\(2\)|:nth-of-type\(2\))?[ >])?(?:strong\.username|\.username|strong)""" +
         """|[ >]span:nth-(?:child|of-type)\(2\))?)""" +
         """::?(before|after)$"""
+)
+
+/** The name in one person's messages (group 1), or everyone's whose name
+ *  starts so (group 2): .chat-msg-Name .username, its strong, or its span
+ *  (span:nth-child(2), while the website shows times). */
+private val NAME_LOOK = Regex(
+    """^(?:#messagebuffer[ >])?(?:div)?(?:\.chat-msg-([^\s.:#\[\]>+~(),"]+)|\[class\^="chat-msg-([^"]+)"])""" +
+        """(?:[ >](?:span(?::nth-child\(2\)|:nth-of-type\(2\))?[ >])?(?:strong\.username|\.username|strong)""" +
+        """|[ >]span:nth-(?:child|of-type)\(2\))$"""
 )
 
 /** The name in one person's messages, hidden: .chat-msg-Name .username. */
