@@ -73,6 +73,7 @@ import com.cytube.mobile.net.ChatMessage
 import com.cytube.mobile.net.EmoteSet
 import com.cytube.mobile.net.MediaFrame
 import com.cytube.mobile.net.NameColors
+import com.cytube.mobile.net.NameFlairs
 import com.cytube.mobile.net.PlaylistItem
 import com.cytube.mobile.player.SubtitleOptions
 import androidx.compose.material3.*
@@ -869,7 +870,8 @@ fun ChannelScreen(
                             emotes = state.emotes,
                             onSend = onSendChat,
                             highlightName = state.localUser,
-                            users = state.users,
+                            chatFilter = state.chatFilters.messages,
+                            nameFlairs = state.nameFlairs,
                             nameColors = state.nameColors,
                             coolingDown = state.chatCoolingDown,
                             // As TV's chat view: nothing in the list to stop on,
@@ -970,7 +972,8 @@ fun ChannelScreen(
                         player = state.player,
                         showEmotes = state.showEmotes,
                         subtitles = state.subtitles,
-                        users = state.users,
+                        chatFilter = state.chatFilters.messages,
+                        nameFlairs = state.nameFlairs,
                         onSendChat = onSendChat,
                         chatOverlayOn = chatOverlayOn,
                         onToggleChatOverlay = { chatOverlayOn = !chatOverlayOn },
@@ -1063,7 +1066,8 @@ fun ChannelScreen(
                             onStartPm = if (state.localUser != null) onStartPm else null,
                             pmTarget = state.pmTarget,
                             onCancelPm = onCancelPm,
-                            users = state.users,
+                            chatFilter = state.chatFilters.messages,
+                            nameFlairs = state.nameFlairs,
                             nameColors = state.nameColors,
                             groupMessages = state.groupChat,
                             sentChat = if (state.messageRecall) state.sentChat else SentChat.EMPTY,
@@ -1517,7 +1521,8 @@ fun ChannelScreen(
                 onStartPm = if (state.localUser != null) onStartPm else null,
                 pmTarget = state.pmTarget,
                 onCancelPm = onCancelPm,
-                users = state.users,
+                chatFilter = state.chatFilters.messages,
+                nameFlairs = state.nameFlairs,
                 nameColors = state.nameColors,
                 groupMessages = state.groupChat,
                 sentChat = if (state.messageRecall) state.sentChat else SentChat.EMPTY,
@@ -1626,6 +1631,7 @@ fun ChannelScreen(
                 Panel.USERS -> UsersPanel(
                     users = state.users,
                     nameColors = state.nameColors,
+                    colorFilter = state.chatFilters.userList,
                     localName = state.localUser,
                     onStartPm = if (state.localUser != null) {
                         { name -> onStartPm(name); openPanel = null }
@@ -2599,7 +2605,8 @@ private fun TvChatView(
     player: MediaTypes.Player,
     showEmotes: Boolean,
     subtitles: SubtitleOptions,
-    users: PersistentList<ChannelUser>,
+    chatFilter: List<Float>?,
+    nameFlairs: NameFlairs,
     onSendChat: (String) -> Unit,
     chatOverlayOn: Boolean,
     onToggleChatOverlay: () -> Unit,
@@ -2795,7 +2802,8 @@ private fun TvChatView(
             emotes = emotes,
             onSend = onSendChat,
             highlightName = localUser,
-            users = users,
+            chatFilter = chatFilter,
+            nameFlairs = nameFlairs,
             nameColors = nameColors,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             // No D-pad interaction with individual messages on TV — the

@@ -215,8 +215,14 @@ data class ChannelUiState(
     val hiddenMessages: HiddenMessages = HiddenMessages.NONE,
     val messages: PersistentList<ChatMessage> = persistentListOf(),
     val emotes: EmoteSet = EmoteSet.EMPTY,
-    /** User list name colours from the channel's CSS (see ChannelStyle). */
+    /** Name colours from the channel's CSS and the stylesheets it links (see
+     *  NameColors.websiteColor). */
     val nameColors: NameColors = NameColors.NONE,
+    /** The colour filters they put over the chat and the user list: the
+     *  chat going black and white for an event, say (see ChatFilters). */
+    val chatFilters: ChatFilters = ChatFilters.NONE,
+    /** What they add to people's names in chat (see NameFlair). */
+    val nameFlairs: NameFlairs = NameFlairs.NONE,
     val showEmotes: Boolean = true,
     /** Mirrors the Settings toggle (off by default, same as Settings);
      *  MainActivity reads this (via PlaybackHost) to decide whether leaving
@@ -440,10 +446,14 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
     private var channelScript: String = ""
     private var scriptStylesheets: List<String> = emptyList()
     private var externalCssUrl: String = ""
-    /** The stylesheets it @imports or links, as read, by address: fetched
-     *  once each, so the CSS being sent again doesn't fetch them again. One
-     *  that failed is kept as EMPTY. */
+    /** The stylesheets it @imports or links, as read, by address. Each is
+     *  fetched again on every join (see linkedFresh), so a change to one
+     *  shows the next time the channel's joined, as a reload shows it on the
+     *  website; the CSS being sent again otherwise doesn't fetch them again.
+     *  One that failed is kept as it was last read, else as EMPTY. */
     private val linkedStyles = HashMap<String, ChannelStyle>()
+    /** Which of [linkedStyles] have been fetched since the latest join. */
+    private val linkedFresh = HashSet<String>()
     private var linkedStylesJob: Job? = null
     /** Whether the channel's CSS and its notice have come yet: until both
      *  have (and any linked stylesheet has been read), finding no picture
@@ -557,21 +567,27 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Fetches and reads any linked stylesheet not read yet (not on TV,
-     *  which shows nothing that's in them; on a phone whatever Settings say,
-     *  as chat text is drawn with them), then works the backdrop and chat
-     *  text styles out again. */
+    /** Fetches and reads any linked stylesheet not read since the latest
+     *  join (not on TV, which shows nothing that's in them; on a phone
+     *  whatever Settings say, as chat text is drawn with them), then works
+     *  the backdrop and chat text styles out again. Until a stylesheet's
+     *  fetched again, the copy read before stays in use, so nothing blinks. */
     private fun readLinkedStyles() {
-        val missing = linkedAddresses().filter { it !in linkedStyles }
+        val missing = linkedAddresses().filter { it !in linkedFresh }
         // Started before working the backdrop out, so that sees there's more
         // to come and the remembered picture stays meanwhile.
         if (!isTv && missing.isNotEmpty() && linkedStylesJob?.isActive != true) {
             linkedStylesJob = viewModelScope.launch {
                 for (url in missing) {
                     val css = fetchStylesheet(url)
-                    // Relative addresses in it are relative to it.
-                    linkedStyles[url] = if (css == null) ChannelStyle.EMPTY
-                    else withContext(Dispatchers.Default) { ChannelStyle.parse(css, url) }
+                    // Relative addresses in it are relative to it. One that
+                    // can't be fetched again keeps the copy read before.
+                    if (css != null) {
+                        linkedStyles[url] = withContext(Dispatchers.Default) { ChannelStyle.parse(css, url) }
+                    } else if (url !in linkedStyles) {
+                        linkedStyles[url] = ChannelStyle.EMPTY
+                    }
+                    linkedFresh += url
                 }
                 linkedStylesJob = null
                 // More may have been asked for meanwhile, or imported by these.
@@ -580,11 +596,27 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         }
         refreshBackdrop()
         refreshTextStyles()
+        refreshNameLooks()
+    }
+
+    /** Name colours and flair, and the colour filters over the chat, from
+     *  the channel's CSS and the stylesheets it links (read so far), together
+     *  as the page has them: the channel's own last, as in refreshTextStyles. */
+    private fun refreshNameLooks() {
+        val sheets = (listOf(ownStyle) + linkedAddresses().mapNotNull { linkedStyles[it] }).asReversed()
+        val names = sheets.fold(NameColors.NONE) { all, sheet -> all.then(sheet.nameColors) }
+        val filters = ChatFilters.of(sheets.map { it.pageFilters })
+        val flairs = sheets.fold(NameFlairs.NONE) { all, sheet -> all.then(sheet.nameFlairs) }
+        update { s ->
+            if (s.nameColors == names && s.chatFilters == filters && s.nameFlairs == flairs) s
+            else s.copy(nameColors = names, chatFilters = filters, nameFlairs = flairs)
+        }
     }
 
     /** A stylesheet's text, or null: https only (see webAddress), its first
-     *  [MAX_STYLESHEET_BYTES] at most. One read this session is reused
-     *  (StylesheetCache), so going back into a channel doesn't fetch it again. */
+     *  [MAX_STYLESHEET_BYTES] at most. One fetched in the last minute is
+     *  reused (StylesheetCache), so a connection that drops and comes back
+     *  again and again doesn't fetch it every time. */
     private suspend fun fetchStylesheet(url: String): String? = StylesheetCache.get(url) ?: withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder().url(url)
@@ -925,6 +957,11 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
             when (event) {
                 is CyTubeEvent.Connected -> {
                     reconnectGaveUp = false
+                    // The channel's linked stylesheets are fetched again for
+                    // this join, as a reload fetches them on the website: a
+                    // change to one (someone's birthday flair) shows now,
+                    // not when an old copy runs out (see readLinkedStyles).
+                    linkedFresh.clear()
                     // The join that follows brings the channel's recent chat
                     // (see stampArrival).
                     joinChat.joined()
@@ -1190,9 +1227,11 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                         channelScript = event.js
                         scriptStylesheets = sheets
                         cssReceived = true
-                        update { s -> s.copy(nameColors = style.nameColors).withHiddenMessages(style.hiddenMessages) }
+                        update { s -> s.withHiddenMessages(style.hiddenMessages) }
                         // Its emote effects come with its chat text styles
-                        // (see refreshTextStyles), the linked stylesheets' too.
+                        // (see refreshTextStyles), the linked stylesheets' too;
+                        // its name colours and chat filters with theirs (see
+                        // refreshNameLooks), so a filter it drops goes too.
                         readLinkedStyles()
                     }
                 }
@@ -3190,12 +3229,14 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 /**
- * Stylesheets channels link to, as fetched this session, by address: going
- * back into a channel (or into another using the same theme) doesn't fetch
- * them again. Kept for half an hour, and only the latest [KEEP] of them.
+ * Stylesheets channels link to, as fetched lately, by address: a connection
+ * that drops and comes back several times in a row (each a join, which
+ * fetches them again), or two channels using the same theme, don't fetch
+ * them every time. Kept for a minute, so a change to one still shows on the
+ * next join, and only the latest [KEEP] of them.
  */
 private object StylesheetCache {
-    private const val KEEP_MS = 30 * 60 * 1000L
+    private const val KEEP_MS = 60 * 1000L
     private const val KEEP = 16
     private val sheets = LinkedHashMap<String, Pair<Long, String>>()
 

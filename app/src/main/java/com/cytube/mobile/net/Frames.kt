@@ -294,6 +294,11 @@ data class ChatMessage(
     /** Assigned by the ViewModel; a stable LazyColumn key so chat rows are not
         rebuilt every time the buffer trims from the front. */
     val seq: Long = 0L,
+    /** The rank a staff member's message carries so their name shows in
+     *  their rank's colour (CyTube's "modflair": the website's mod hat, on
+     *  in its chat or its settings); null for none. The server only passes
+     *  on the sender's own rank, and only for moderators and up. */
+    val modFlair: Double? = null,
     /** When it came in (SystemClock.elapsedRealtime), also assigned by the
      *  ViewModel as it's added to chat: how old it is, for hybrid chat's
      *  Fade old messages. 0 for one never added. */
@@ -311,7 +316,8 @@ data class ChatMessage(
                 addClass = meta.optString("addClass").ifBlank { null },
                 shadow = meta.optBoolean("shadow", false),
                 isPm = isPm,
-                to = if (isPm) o.optString("to").ifBlank { null } else null
+                to = if (isPm) o.optString("to").ifBlank { null } else null,
+                modFlair = meta.optDouble("modflair", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
             )
         }
     }

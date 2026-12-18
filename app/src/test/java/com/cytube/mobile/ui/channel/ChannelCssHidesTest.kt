@@ -67,7 +67,7 @@ class ChannelCssHidesTest {
                 Emote(name = "/off", image = "https://files.example/off.gif", source = ""),
                 Emote(name = "/pepe", image = "https://files.example/pepe.png", source = "")
             )
-        )!!.withEffects(style.effects)
+        ).withEffects(style.effects)
         val r = ChatHtml.render(raw = "look /off here /pepe", greentext = false, linkColor = Color.Unspecified, showImages = true, emotes = emotes)
         assertEquals(listOf("https://files.example/pepe.png"), r.imageUrls)
         assertTrue("no double space where it was", r.text.text.startsWith("look here "))

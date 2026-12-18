@@ -22,7 +22,12 @@ import kotlin.math.sin
  *    modifiers (names, values, animations) work as they do on its page, and
  *    an emote that merely happens to be called "/flip" does nothing on a
  *    channel without a rule for it.
- *  - User list name colours (.userlist_owner, .userlist_op, ...).
+ *  - Staff name colours (.userlist_owner, .userlist_op, ...), honoured as
+ *    the website honours them: see NameColors.websiteColor.
+ *  - A colour filter it puts over the chat or the whole page, a channel
+ *    going black and white for an event, say: see PageFilters.
+ *  - What it adds to someone's name in chat, a cake on their birthday, say:
+ *    see NameFlair.
  *  - How it draws chat text with a class: what a chat filter makes of
  *    "/red hello" (<span class="redtext">) — colour, size, glow, a rainbow.
  *  - The page's background picture, and one on the channel notice, drawn
@@ -50,7 +55,12 @@ class ChannelStyle(
      *  channel's background can be in instead. */
     val imports: List<String> = emptyList(),
     /** Whose chat messages it hides (see HiddenMessages). */
-    val hiddenMessages: HiddenMessages = HiddenMessages.NONE
+    val hiddenMessages: HiddenMessages = HiddenMessages.NONE,
+    /** The colour filters it sets on the page around the chat (see
+     *  ChatFilters, which puts them together with the linked stylesheets'). */
+    val pageFilters: PageFilters = PageFilters.NONE,
+    /** What it adds to people's names in chat (see NameFlair). */
+    val nameFlairs: NameFlairs = NameFlairs.NONE
 ) {
     companion object {
         val EMPTY = ChannelStyle(EmoteEffects.NONE, NameColors.NONE)
@@ -115,8 +125,8 @@ data class ChannelBackground(
     }
 }
 
-/** User list name colours by rank, as ARGB, from the channel's CSS; null
- *  where it sets none. Rank classes follow CyTube's getNameColor (util.js). */
+/** Name colours by rank, as ARGB, from the channel's CSS; null where it
+ *  sets none. Rank classes follow CyTube's getNameColor (util.js). */
 @Immutable
 data class NameColors(
     val siteAdmin: Int? = null,
@@ -124,22 +134,97 @@ data class NameColors(
     val moderator: Int? = null,
     val guest: Int? = null,
     /** .userlist_item: every name without a colour of its own. */
-    val everyone: Int? = null
+    val everyone: Int? = null,
+    /** Which of the rank colours above the website shows over CyTube's own
+     *  (see websiteColor): bits of [SITE_ADMIN], [OWNER], [MODERATOR] and
+     *  [GUEST], for one its CSS sets !important, or on the name itself. */
+    val overriding: Int = 0
 ) {
     fun forRank(rank: Double): Int? = ownForRank(rank) ?: everyone
 
     /** The colour for [rank]'s own class, without falling back to the one
      *  for everyone. */
-    fun ownForRank(rank: Double): Int? = when {
-        rank >= 255 -> siteAdmin
-        rank >= 3 -> owner
-        rank >= 2 -> moderator
-        rank <= 0.0 -> guest
+    fun ownForRank(rank: Double): Int? = when (rankClass(rank)) {
+        SITE_ADMIN -> siteAdmin
+        OWNER -> owner
+        MODERATOR -> moderator
+        GUEST -> guest
         else -> null
+    }
+
+    /**
+     * [rank]'s name colour as the website shows it: in the user list, and in
+     * chat on a message that carries its sender's rank (ChatMessage.modFlair).
+     * CyTube's own stylesheet sets the rank colours !important, so the
+     * channel's colour only shows where its CSS sets it !important too (or
+     * on the name itself); elsewhere it's the colour of cytu.be's default
+     * theme ([CYTUBE]). Null for a rank CyTube doesn't colour (members and
+     * leaders).
+     */
+    fun websiteColor(rank: Double): Int? {
+        val cls = rankClass(rank)
+        if (cls == 0) return null
+        return (if ((overriding and cls) != 0) ownForRank(rank) else null) ?: CYTUBE.ownForRank(rank)
+    }
+
+    /** These colours with [later]'s (a stylesheet after this one on the
+     *  page) over them: the later one's, but an overriding colour (see
+     *  [overriding]) isn't undone by one that isn't, as with !important. */
+    fun then(later: NameColors): NameColors {
+        var bits = 0
+        fun pick(mine: Int?, theirs: Int?, bit: Int): Int? {
+            val mineWins = mine != null && (overriding and bit) != 0
+            val theirsWin = theirs != null && (later.overriding and bit) != 0
+            val keepMine = theirs == null || (mineWins && !theirsWin)
+            if (if (keepMine) mineWins else theirsWin) bits = bits or bit
+            return if (keepMine) mine else theirs
+        }
+        return NameColors(
+            siteAdmin = pick(siteAdmin, later.siteAdmin, SITE_ADMIN),
+            owner = pick(owner, later.owner, OWNER),
+            moderator = pick(moderator, later.moderator, MODERATOR),
+            guest = pick(guest, later.guest, GUEST),
+            everyone = later.everyone ?: everyone,
+            overriding = bits
+        )
     }
 
     companion object {
         val NONE = NameColors()
+
+        const val SITE_ADMIN = 1
+        const val OWNER = 2
+        const val MODERATOR = 4
+        const val GUEST = 8
+
+        /** cytu.be's own rank colours, as its default theme (slate) draws
+         *  them: CyTube's stylesheet's (cytube.css), with the theme's orange
+         *  for owners and admins. */
+        val CYTUBE = NameColors(
+            siteAdmin = 0xFFCC0000.toInt(),
+            owner = 0xFFFF9900.toInt(),
+            moderator = 0xFF00AA00.toInt(),
+            guest = 0xFF888888.toInt()
+        )
+
+        /** Which rank class CyTube gives [rank] (getNameColor); 0 for none. */
+        fun rankClass(rank: Double): Int = when {
+            rank >= 255 -> SITE_ADMIN
+            rank >= 3 -> OWNER
+            rank >= 2 -> MODERATOR
+            rank <= 0.0 -> GUEST
+            else -> 0
+        }
+
+        /** The bit for a .userlist_ class's name (siteadmin, owner, op,
+         *  guest); 0 for any other. */
+        internal fun classBit(name: String): Int = when (name) {
+            "siteadmin" -> SITE_ADMIN
+            "owner" -> OWNER
+            "op" -> MODERATOR
+            "guest" -> GUEST
+            else -> 0
+        }
     }
 }
 
@@ -631,7 +716,7 @@ private fun rgb3(m: FloatArray, offset: Float = 0f) = floatArrayOf(
     0f, 0f, 0f, 1f, 0f
 )
 
-private fun grayscale(amount: Float): FloatArray {
+internal fun grayscale(amount: Float): FloatArray {
     val k = 1f - amount
     return rgb3(floatArrayOf(
         0.2126f + 0.7874f * k, 0.7152f - 0.7152f * k, 0.0722f - 0.0722f * k,
@@ -640,7 +725,7 @@ private fun grayscale(amount: Float): FloatArray {
     ))
 }
 
-private fun sepia(amount: Float): FloatArray {
+internal fun sepia(amount: Float): FloatArray {
     val k = 1f - amount
     return rgb3(floatArrayOf(
         0.393f + 0.607f * k, 0.769f - 0.769f * k, 0.189f - 0.189f * k,
@@ -649,13 +734,13 @@ private fun sepia(amount: Float): FloatArray {
     ))
 }
 
-private fun saturate(s: Float) = rgb3(floatArrayOf(
+internal fun saturate(s: Float) = rgb3(floatArrayOf(
     0.213f + 0.787f * s, 0.715f - 0.715f * s, 0.072f - 0.072f * s,
     0.213f - 0.213f * s, 0.715f + 0.285f * s, 0.072f - 0.072f * s,
     0.213f - 0.213f * s, 0.715f - 0.715f * s, 0.072f + 0.928f * s
 ))
 
-private fun hueRotate(deg: Float): FloatArray {
+internal fun hueRotate(deg: Float): FloatArray {
     val rad = Math.toRadians(deg.toDouble())
     val cs = cos(rad).toFloat(); val sn = sin(rad).toFloat()
     return rgb3(floatArrayOf(
@@ -747,7 +832,7 @@ private fun scaleRgb(k: Float, offset: Float) = floatArrayOf(
 )
 
 /** [m] applied after [n]: the 4x5 product m * n. */
-private fun multiply(m: FloatArray, n: FloatArray): FloatArray {
+internal fun multiply(m: FloatArray, n: FloatArray): FloatArray {
     val out = FloatArray(20)
     for (row in 0 until 4) {
         for (col in 0 until 5) {
@@ -764,10 +849,10 @@ private fun multiply(m: FloatArray, n: FloatArray): FloatArray {
 private class CssReader(css: String, private val base: String?) {
     private val text = stripComments(css)
     private val keyframes = HashMap<String, List<CssKeyframe>>()
-    private val rules = ArrayList<Pair<List<String>, Map<String, String>>>()
+    private val rules = ArrayList<CssRule>()
     /** Rules inside @media and @supports: read only for the backgrounds,
      *  when the top-level rules set none. */
-    private val nestedRules = ArrayList<Pair<List<String>, Map<String, String>>>()
+    private val nestedRules = ArrayList<CssRule>()
     private val imports = ArrayList<String>()
 
     fun read(): ChannelStyle {
@@ -776,13 +861,20 @@ private class CssReader(css: String, private val base: String?) {
         val next = LinkedHashMap<String, MutableMap<String, String>>()
         val nextNext = LinkedHashMap<String, MutableMap<String, String>>()
         val colors = HashMap<String, Int>()
+        var overriding = 0
         var baseEmotePx = EmoteEffects.DEFAULT_EMOTE_PX
         val hiddenImages = LinkedHashSet<String>()
         val hiddenNames = LinkedHashSet<String>()
         val hiddenPrefixes = LinkedHashSet<String>()
-        for ((selectors, decls) in rules) {
+        val pageFilters = PageFilterReader()
+        val flairs = NameFlairReader()
+        for ((selectors, decls, important) in rules) {
+            (decls["filter"] ?: decls["-webkit-filter"])?.let { filter ->
+                pageFilters.add(selectors, filter, "filter" in important || "-webkit-filter" in important)
+            }
             val hides = decls["display"] == "none"
             for (selector in selectors) {
+                flairs.add(selector, decls)
                 if (hides) {
                     HIDDEN_IMAGE.matchEntire(selector)?.let { m ->
                         resolveMediaUrl(m.groupValues[2]).takeIf { it.isNotEmpty() && hiddenImages.size < MAX_HIDDEN }?.let(hiddenImages::add)
@@ -798,7 +890,17 @@ private class CssReader(css: String, private val base: String?) {
                 MOD_NEXT.matchEntire(selector)?.let { next.getOrPut(it.groupValues[1]) { LinkedHashMap() }.putAll(decls) }
                 MOD_NEXT_NEXT.matchEntire(selector)?.let { nextNext.getOrPut(it.groupValues[1]) { LinkedHashMap() }.putAll(decls) }
                 NAME_CLASS.matchEntire(selector)?.let { m ->
-                    decls["color"]?.let(::parseColor)?.let { colors[m.groupValues[1]] = it }
+                    decls["color"]?.let(::parseColor)?.let { color ->
+                        // As the website's cascade: !important (or set on
+                        // the name in chat itself) beats CyTube's own
+                        // colour, and a later plain one doesn't undo it.
+                        val bit = NameColors.classBit(m.groupValues[1])
+                        val wins = "color" in important || m.groupValues[2].isNotEmpty()
+                        if (wins || (overriding and bit) == 0) {
+                            colors[m.groupValues[1]] = color
+                            if (wins) overriding = overriding or bit
+                        }
+                    }
                 }
                 if (selector == ".channel-emote" || selector == "img.channel-emote") {
                     decls["max-height"]?.let(::px)?.takeIf { it > 0f }?.let { baseEmotePx = it }
@@ -837,7 +939,8 @@ private class CssReader(css: String, private val base: String?) {
             owner = colors["owner"],
             moderator = colors["op"],
             guest = colors["guest"],
-            everyone = colors["item"]
+            everyone = colors["item"],
+            overriding = overriding
         )
         // CSS variables (--bg: url(…)), from anywhere: :root's, mostly.
         val vars = HashMap<String, String>()
@@ -857,7 +960,9 @@ private class CssReader(css: String, private val base: String?) {
             pageBackground = page ?: nestedPage,
             motdBackground = motd ?: nestedMotd,
             imports = imports.toList(),
-            hiddenMessages = HiddenMessages(hiddenNames, hiddenPrefixes)
+            hiddenMessages = HiddenMessages(hiddenNames, hiddenPrefixes),
+            pageFilters = pageFilters.read(),
+            nameFlairs = flairs.read()
         )
     }
 
@@ -901,7 +1006,7 @@ private class CssReader(css: String, private val base: String?) {
     /** The page's background and the notice's, from [list], its CSS
      *  variables filled in from [vars]. */
     private fun backgrounds(
-        list: List<Pair<List<String>, Map<String, String>>>,
+        list: List<CssRule>,
         vars: Map<String, String>
     ): Pair<ChannelBackground?, ChannelBackground?> {
         var page: String? = null
@@ -993,7 +1098,8 @@ private class CssReader(css: String, private val base: String?) {
             val selectors = text.substring(i, brace).split(',')
                 .filter { it.length <= MAX_SELECTOR_CHARS }
                 .map(::normalizeSelector).filter { it.isNotEmpty() }
-            into.add(selectors to declarations(text.substring(brace + 1, close)))
+            val (decls, important) = declarationsAndImportance(text.substring(brace + 1, close))
+            into.add(CssRule(selectors, decls, important))
             i = close + 1
         }
     }
@@ -1147,7 +1253,23 @@ private const val EMOTE = """(?:img)?\.channel-emote"""
 private val MOD_SELF = Regex("^$TITLE$")
 private val MOD_NEXT = Regex("^$TITLE\\+$EMOTE$")
 private val MOD_NEXT_NEXT = Regex("^$TITLE\\+$EMOTE\\+$EMOTE$")
-private val NAME_CLASS = Regex("^\\.userlist_(siteadmin|owner|op|guest|item)$")
+/** A rank's name colour: .userlist_op, span.userlist_op, #userlist
+ *  .userlist_op; or on the name in a chat message itself (group 2), which
+ *  beats CyTube's own colour as the class's own rule can't without
+ *  !important: .userlist_op .username, .userlist_op strong. */
+private val NAME_CLASS = Regex(
+    "^(?:(?:html|body|#wrap|#mainpage|#main|#chatwrap|#userlist|#messagebuffer|div|span)[ >])*" +
+        "(?:span|div)?\\.userlist_(siteadmin|owner|op|guest|item)" +
+        "((?:[ >](?:strong|span)?\\.username|[ >]strong)?)$"
+)
+
+/** A rule: its selectors, its declarations, and which of those are
+ *  !important. */
+private data class CssRule(
+    val selectors: List<String>,
+    val decls: Map<String, String>,
+    val important: Set<String> = emptySet()
+)
 
 /** A picture by its address: img[src="…"], .channel-emote[src='…']. */
 private val HIDDEN_IMAGE = Regex("""^(?:img)?(?:\.channel-emote)?\[src=(["'])(.+?)\1]$""")
@@ -1546,21 +1668,36 @@ private fun normalizeSelector(s: String): String = s.trim()
     .replace(COMBINATOR_SPACE, "$1")
     .replace(WHITESPACE, " ")
 
-internal fun declarations(body: String): Map<String, String> {
+internal fun declarations(body: String): Map<String, String> = declarationsAndImportance(body).first
+
+/** [declarations], and which of them are !important ("! important" too).
+ *  As on the page, a later plain one doesn't undo an !important one. */
+internal fun declarationsAndImportance(body: String): Pair<Map<String, String>, Set<String>> {
     val out = LinkedHashMap<String, String>()
+    var important: HashSet<String>? = null
     for (decl in body.split(';')) {
         val colon = decl.indexOf(':')
         if (colon <= 0) continue
         val prop = decl.substring(0, colon).trim().lowercase()
         if (decl.length - colon > MAX_VALUE_CHARS) continue
-        val value = decl.substring(colon + 1).replace("!important", "").trim()
-        if (prop.isNotEmpty() && value.isNotEmpty()) out[prop] = value
+        var value = decl.substring(colon + 1)
+        val isImportant = value.indexOf('!') >= 0 && IMPORTANT.containsMatchIn(value)
+        if (isImportant) value = value.replace(IMPORTANT, "")
+        value = value.trim()
+        if (prop.isEmpty() || value.isEmpty()) continue
+        if (isImportant) {
+            if (important == null) important = HashSet()
+            important.add(prop)
+        } else if (important != null && prop in important) continue
+        out[prop] = value
     }
-    return out
+    return out to (important ?: emptySet())
 }
 
+private val IMPORTANT = Regex("!\\s*important", RegexOption.IGNORE_CASE)
+
 /** scale(1.5, 0.8) rotate(90deg) and the like, read left to right. */
-private fun functions(value: String): List<CssFn> {
+internal fun functions(value: String): List<CssFn> {
     if (value.trim() == "none") return emptyList()
     val out = ArrayList<CssFn>()
     var i = 0

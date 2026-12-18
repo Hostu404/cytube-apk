@@ -125,6 +125,8 @@ import com.cytube.mobile.net.EmoteSet
 import com.cytube.mobile.net.ChatMessage
 import com.cytube.mobile.net.MediaTypes
 import com.cytube.mobile.net.NameColors
+import com.cytube.mobile.net.NameFlair
+import com.cytube.mobile.net.NameFlairs
 import com.cytube.mobile.net.PlaylistItem
 import com.cytube.mobile.net.Poll
 import com.cytube.mobile.net.imageTagUrls
@@ -168,7 +170,7 @@ private const val ANIMATED_TEXT_NEWEST = 6
 
 /** How far an emote's width-to-height ratio has to be off before its row is
  *  laid out again for it. */
-private const val ASPECT_CHANGE = 0.05f
+internal const val ASPECT_CHANGE = 0.05f
 
 /**
  * Inline content needs a size before the image has loaded, but emotes are all
@@ -353,10 +355,13 @@ fun ChatPanel(
     /** Who the input is currently sending private messages to, if anyone. */
     pmTarget: String? = null,
     onCancelPm: () -> Unit = {},
-    /** Who's in the channel, for their rank: staff names take the channel's
-     *  own colours (see chatNameColor). */
-    users: ImmutableList<ChannelUser> = persistentListOf(),
+    /** Staff names' colours (see chatNameColor). */
     nameColors: NameColors = NameColors.NONE,
+    /** A colour filter the channel's CSS puts over its chat, as a 4x5
+     *  colour matrix (see ChatFilters); null for none. */
+    chatFilter: List<Float>? = null,
+    /** What the channel's CSS adds to people's names (see NameFlair). */
+    nameFlairs: NameFlairs = NameFlairs.NONE,
     /** Someone's messages in a row under their name once (Settings, phone
      *  only); off, each has its own name and time. */
     groupMessages: Boolean = false,
@@ -419,7 +424,6 @@ fun ChatPanel(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val isTv = remember { isTvDevice(context) }
-    val rankByName = remember(users) { users.associate { it.name.lowercase() to it.rank } }
     val listBackground = MaterialTheme.colorScheme.background
     var inputFocused by remember { mutableStateOf(false) }
     // Phone: Back from the message box only leaves the box. The keyboard
@@ -676,6 +680,9 @@ fun ChatPanel(
                         )
                     }
                 }
+                // Inside the fade, which is the page's own colour: only the
+                // messages go through the channel's filter.
+                .colorMatrixLayer(chatFilter)
                 // Swallowing Up/Down here (rather than relying on every
                 // ChatRow's clickable bits somehow not being focusable) is
                 // what actually guarantees this: it stops D-pad focus from
@@ -721,9 +728,8 @@ fun ChatPanel(
                 // continuesGroup. The gap between people is the wider one.
                 // Off in Settings (and on TV), every message has its name.
                 val continues = groupMessages && continuesGroup(messages.getOrNull(index - 1), msg)
-                val rank = rankByName[msg.username.lowercase()]
-                val nameColor = remember(msg.username, rank, nameColors, listBackground) {
-                    chatNameColor(msg.username, rank, nameColors, listBackground)
+                val nameColor = remember(msg.username, msg.modFlair, nameColors, listBackground) {
+                    chatNameColor(msg.username, msg.modFlair, nameColors, listBackground)
                 }
                 // Fade old messages: faded back on its own layer, each thing
                 // in it drawn faded, as the list's opacity is (below).
@@ -731,6 +737,8 @@ fun ChatPanel(
                 ChatRow(
                     msg = msg,
                     nameColor = nameColor,
+                    // Not on PMs: the website's PMs aren't chat-msg- lines.
+                    flair = if (msg.isPm || msg.isServerMessage) null else nameFlairs.forName(msg.username),
                     continuesGroup = continues,
                     animateText = index >= messages.size - ANIMATED_TEXT_NEWEST,
                     modifier = Modifier.padding(
@@ -1791,11 +1799,32 @@ private val HIGHLIGHT_BAR_WIDTH = 3.dp
  * website and CyTube Plus, in the sender's colour ([color]); on a PM, "name
  * (PM): ". Marked ([CHAT_NAME_TAG]) so a tap on it is a tap on the name.
  */
-internal fun chatNamePrefix(name: String, isPm: Boolean, color: Color): AnnotatedString = buildAnnotatedString {
+internal fun chatNamePrefix(
+    name: String,
+    isPm: Boolean,
+    color: Color,
+    /** What the channel's CSS adds to the name (see appendFlair). */
+    flair: NameFlair? = null,
+    background: Color = Color.Black
+): AnnotatedString = buildAnnotatedString {
     withStyle(SpanStyle(color = color, fontWeight = FontWeight.SemiBold)) {
         pushStringAnnotation(CHAT_NAME_TAG, name)
-        append(if (isPm) "$name (PM): " else "$name: ")
+        appendNameWithFlair(flair?.replacement ?: name, flair, background)
+        append(if (isPm) " (PM): " else ": ")
         pop()
+    }
+}
+
+/** [shown], with [flair]'s before and after it. */
+private fun AnnotatedString.Builder.appendNameWithFlair(shown: String, flair: NameFlair?, background: Color) {
+    if (flair != null && flair.before.isNotEmpty()) {
+        appendFlair(flair.before, 'b', background)
+        append(" ")
+    }
+    append(shown)
+    if (flair != null && flair.after.isNotEmpty()) {
+        append(" ")
+        appendFlair(flair.after, 'a', background)
     }
 }
 
@@ -1818,16 +1847,17 @@ private val CHAT_NAME_PALETTE = listOf(
 ).map { Color(it) }
 
 /**
- * A name's colour in chat. Staff (and guests) whose rank the channel gives a
- * colour of its own in its CSS get that, as on its web page. Everyone else
- * gets one of a few soft colours, always the same one for the same name, so
- * who's talking is easy to follow; one shared colour for the whole channel
- * (`.userlist_item`) would make everyone look alike again, so it's skipped.
- * [rank] is null for someone no longer in the channel.
+ * A name's colour in chat. A staff member's message that carries their rank
+ * (ChatMessage.modFlair, their mod hat on) has their rank's colour, as on
+ * the website (see NameColors.websiteColor); without it the website doesn't
+ * colour staff names in chat either. Everyone else gets one of a few soft
+ * colours, always the same one for the same name, so who's talking is easy
+ * to follow; one shared colour for the whole channel (`.userlist_item`, or
+ * `.username`) would make everyone look alike again, so it's skipped.
  */
-private fun chatNameColor(name: String, rank: Double?, nameColors: NameColors, background: Color): Color {
-    val channel = rank?.let(nameColors::ownForRank)
-    if (channel != null) return readableOn(Color(channel), background)
+private fun chatNameColor(name: String, modFlair: Double?, nameColors: NameColors, background: Color): Color {
+    val staff = modFlair?.let(nameColors::websiteColor)
+    if (staff != null) return readableOn(Color(staff), background)
     val pick = Math.floorMod(name.lowercase().hashCode(), CHAT_NAME_PALETTE.size)
     return readableOn(CHAT_NAME_PALETTE[pick], background)
 }
@@ -1837,6 +1867,8 @@ private fun ChatRow(
     msg: ChatMessage,
     /** The name's colour; see chatNameColor. */
     nameColor: Color,
+    /** What the channel's CSS adds to the name, or shows instead of it. */
+    flair: NameFlair?,
     modifier: Modifier = Modifier,
     /** Whether its text whose colour changes (a channel's rainbow) changes
      *  here; see animatedChatText. */
@@ -1983,16 +2015,20 @@ private fun ChatRow(
     val timeColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
     val pmColor = MaterialTheme.colorScheme.tertiary
     val shownName = if (isOutgoingPm) "You → ${msg.to ?: "?"}" else msg.username
-    val namePrefix = remember(continuesGroup, shownName, nameColor, msg.isPm, overVideo, pmColor) {
-        if (overVideo && !continuesGroup) chatNamePrefix(shownName, msg.isPm, if (msg.isPm) pmColor else nameColor) else null
+    val flairBackground = MaterialTheme.colorScheme.background
+    val namePrefix = remember(continuesGroup, shownName, nameColor, msg.isPm, overVideo, pmColor, flair) {
+        if (overVideo && !continuesGroup) {
+            chatNamePrefix(shownName, msg.isPm, if (msg.isPm) pmColor else nameColor, flair, flairBackground)
+        } else null
     }
-    val header = remember(continuesGroup, shownName, nameColor, msg.timestamp, msg.isPm, overVideo) {
+    val flairInline = rememberFlairInline(if (continuesGroup) null else flair)
+    val header = remember(continuesGroup, shownName, nameColor, msg.timestamp, msg.isPm, overVideo, flair) {
         if (continuesGroup || overVideo) {
             null
         } else {
             buildAnnotatedString {
                 withStyle(nameStyle.toSpanStyle().copy(color = if (msg.isPm) pmColor else nameColor)) {
-                    append(shownName)
+                    appendNameWithFlair(flair?.replacement ?: shownName, flair, flairBackground)
                 }
                 append("  ")
                 withStyle(timeStyle.toSpanStyle().copy(color = timeColor)) {
@@ -2021,6 +2057,7 @@ private fun ChatRow(
             // easy to miss otherwise.
             Text(
                 header,
+                inlineContent = flairInline,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
                     .then(if (usernameClickable) Modifier.clickable(onClick = onNameClick) else Modifier)
@@ -2040,7 +2077,7 @@ private fun ChatRow(
         val hit = if (namePrefix == null) text else remember(namePrefix, text) { namePrefix + text }
         Text(
             text = shown,
-            inlineContent = inline,
+            inlineContent = if (namePrefix != null && flairInline.isNotEmpty()) inline + flairInline else inline,
             style = aligned(MaterialTheme.typography.bodyMedium),
             onTextLayout = { layout = it },
             modifier = Modifier
@@ -2577,7 +2614,10 @@ fun UsersPanel(
     /** Ignore that user, or stop ignoring them; null hides the option. */
     onToggleIgnore: ((String) -> Unit)? = null,
     /** The channel's own name colours, from its CSS (see ChannelStyle). */
-    nameColors: NameColors = NameColors.NONE
+    nameColors: NameColors = NameColors.NONE,
+    /** A colour filter the channel's CSS puts over its user list, as a 4x5
+     *  colour matrix (see ChatFilters); null for none. */
+    colorFilter: List<Float>? = null
 ) {
     if (users.isEmpty()) {
         EmptyPanel("No users listed.", modifier)
@@ -2587,7 +2627,7 @@ fun UsersPanel(
         users.distinctBy { it.name }.sortedWith(compareByDescending<ChannelUser> { it.rank }.thenBy { it.name.lowercase() })
     }
 
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
+    LazyColumn(modifier.fillMaxSize().colorMatrixLayer(colorFilter), contentPadding = PaddingValues(vertical = 8.dp)) {
         items(sorted, key = { it.name }) { user ->
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -2602,8 +2642,12 @@ fun UsersPanel(
                         )
                 )
                 val background = MaterialTheme.colorScheme.background
+                // As the website's user list: every rank CyTube colours in
+                // its colour (the channel's, else cytu.be's own), and the
+                // channel's colour for everyone else, if it has one.
                 val channelColor = remember(user.rank, nameColors, background) {
-                    nameColors.forRank(user.rank)?.let { readableOn(Color(it), background) }
+                    (nameColors.websiteColor(user.rank) ?: nameColors.everyone)
+                        ?.let { readableOn(Color(it), background) }
                 }
                 val isMe = user.name.equals(localName, ignoreCase = true)
                 // Never ourselves, even if our name is on the list from before.
@@ -2614,12 +2658,18 @@ fun UsersPanel(
                     user.afk -> MaterialTheme.colorScheme.onSurfaceVariant
                     else -> MaterialTheme.colorScheme.onSurface
                 }
+                // Owners, admins and site admins in bold, as CyTube has them.
+                val nameStyle = MaterialTheme.typography.bodyMedium.let {
+                    if (NameColors.rankClass(user.rank).let { c -> c == NameColors.OWNER || c == NameColors.SITE_ADMIN }) {
+                        it.copy(fontWeight = FontWeight.Bold)
+                    } else it
+                }
                 Text(
                     user.name,
                     // Crossed out, as the website shows someone ignored.
                     style = if (isIgnored) {
-                        MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.LineThrough)
-                    } else MaterialTheme.typography.bodyMedium,
+                        nameStyle.copy(textDecoration = TextDecoration.LineThrough)
+                    } else nameStyle,
                     color = if (isIgnored) nameColor.copy(alpha = nameColor.alpha * 0.5f) else nameColor,
                     modifier = Modifier.weight(1f)
                 )
@@ -2656,7 +2706,7 @@ fun UsersPanel(
  * channel picks its colours for its own page, and a deep purple that works
  * there can all but vanish on the app's dark grey.
  */
-private fun readableOn(color: Color, background: Color): Color {
+internal fun readableOn(color: Color, background: Color): Color {
     fun contrast(c: Color): Float {
         val a = c.luminance(); val b = background.luminance()
         return (maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f)
