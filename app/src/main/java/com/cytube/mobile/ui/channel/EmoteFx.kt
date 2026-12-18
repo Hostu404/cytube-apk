@@ -67,7 +67,7 @@ private fun StyledEmote(
     onAspect: (String, Float) -> Unit
 ) {
     // The same shared copy as a plain emote's (see SharedEmotes).
-    val painter = rememberSharedEmotePainter(url, heightPx) { shape -> onAspect(url, shape) }
+    val painter = rememberSharedEmotePainter(url, heightPx) { shape, _ -> onAspect(url, shape) }
     val pxScale = heightPx / baseEmotePx.coerceAtLeast(1f)
 
     // When it first appeared, kept while it's scrolled off and back (a

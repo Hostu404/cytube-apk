@@ -191,15 +191,42 @@ internal object EmoteAspect {
     // emotes render.
     private const val MAX_ENTRIES = 500
 
+    /** Pictures smaller than chat asks for, by their own height in pixels
+     *  (see emoteBoxHeight). */
+    private val naturalHeights = HashMap<String, Int>()
+
     operator fun get(url: String): Float? = ratios[url]
 
-    /** Remembers [url]'s shape: a new emote, or a real change in one. */
-    fun record(url: String, ratio: Float) {
+    /** [url]'s own height in pixels, if it's smaller than chat draws emotes. */
+    fun naturalHeightPx(url: String): Int? = naturalHeights[url]
+
+    /** Remembers [url]'s shape: a new emote, or a real change in one; and
+     *  its own height when that's smaller than asked for ([naturalHeightPx]:
+     *  a picture is never enlarged, so that's its real size). */
+    fun record(url: String, ratio: Float, naturalHeightPx: Int? = null) {
+        if (naturalHeightPx != null && naturalHeightPx > 0) {
+            if (naturalHeights.size >= MAX_ENTRIES && url !in naturalHeights) naturalHeights.clear()
+            naturalHeights[url] = naturalHeightPx
+        }
         val previous = ratios[url]
         if (previous != null && abs(previous - ratio) < ASPECT_CHANGE) return
         if (ratios.size >= MAX_ENTRIES && previous == null) ratios.clear()
         ratios[url] = ratio
     }
+}
+
+/**
+ * How tall, in sp, chat draws an emote it draws [emoteHeightSp] tall: that,
+ * or the picture's own size if it's smaller ([naturalHeightPx], one image
+ * pixel to a dp, as the website draws one pixel to a CSS pixel). The website
+ * never enlarges a picture, so a channel's see-through 1x1 marker emote
+ * (sneedtv's "/shaking", written before the emote it shakes) is invisible
+ * there; enlarged to emote size it left a wide blank gap in the line.
+ */
+internal fun emoteBoxHeight(emoteHeightSp: Float, naturalHeightPx: Int?, density: Density): Float {
+    if (naturalHeightPx == null) return emoteHeightSp
+    val natural = with(density) { naturalHeightPx.dp.toSp().value }
+    return natural.coerceIn(0.5f, emoteHeightSp)
 }
 
 /**
@@ -258,20 +285,22 @@ private fun inlineEmotes(
                 }
             }
             fun plainRatio() = (EmoteAspect[url] ?: 1f).coerceIn(0.2f, 6f)
+            fun plainHeight() = emoteBoxHeight(emoteHeight, EmoteAspect.naturalHeightPx(url), density)
             val ratio = plainRatio()
+            val height = plainHeight()
             InlineTextContent(
                 Placeholder(
-                    width = (emoteHeight * ratio).sp,
-                    height = emoteHeight.sp,
+                    width = (height * ratio).sp,
+                    height = height.sp,
                     placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
                 )
             ) {
                 // One copy of the picture for every row and Niconico comment
                 // showing it (see SharedEmotes).
                 Image(
-                    painter = rememberSharedEmotePainter(url, heightPx) { shape ->
-                        EmoteAspect.record(url, shape)
-                        if (abs(plainRatio() - ratio) >= ASPECT_CHANGE) aspectVersion++
+                    painter = rememberSharedEmotePainter(url, heightPx) { shape, naturalHeightPx ->
+                        EmoteAspect.record(url, shape, naturalHeightPx)
+                        if (abs(plainRatio() - ratio) >= ASPECT_CHANGE || abs(plainHeight() - height) >= 0.5f) aspectVersion++
                     },
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
@@ -1107,10 +1136,15 @@ fun ChatPanel(
     }
 
     if (showEmotePicker) {
+        // Not the pictures the channel's CSS hides (see EmoteEffects.hiddenImages).
+        val pickable = remember(emotes) {
+            val hidden = emotes.effects.hiddenImages
+            if (hidden.isEmpty()) emotes.all else emotes.all.filterNot { resolveMediaUrl(it.image) in hidden }
+        }
         EmotePicker(
-            emotes = emotes.all,
-            recent = remember(recentEmotes, emotes) {
-                val byName = emotes.all.associateBy { it.name }
+            emotes = pickable,
+            recent = remember(recentEmotes, pickable) {
+                val byName = pickable.associateBy { it.name }
                 recentEmotes.mapNotNull(byName::get)
             },
             onPick = { name -> draft = draft.insertAtCursor(name) },

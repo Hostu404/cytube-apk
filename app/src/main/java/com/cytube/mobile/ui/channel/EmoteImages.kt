@@ -88,7 +88,9 @@ internal object EmoteImages {
                     .listener(onSuccess = { _, result ->
                         val w = result.drawable.intrinsicWidth
                         val h = result.drawable.intrinsicHeight
-                        if (w > 0 && h > 0) EmoteAspect.record(url, w.toFloat() / h)
+                        // Its own height too when it's smaller than asked
+                        // for: drawn no bigger (see emoteBoxHeight).
+                        if (w > 0 && h > 0) EmoteAspect.record(url, w.toFloat() / h, h.takeIf { it < heightPx })
                     })
                     .build()
             )

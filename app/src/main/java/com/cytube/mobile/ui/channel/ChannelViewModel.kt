@@ -152,10 +152,23 @@ data class UnreadPm(
     }
 }
 
-/** True when messages from [username] are hidden: they're ignored, and the
- *  name isn't our own. A name once ignored can later be ours (a guest name). */
+/** True when messages from [username] are hidden: they're ignored, or the
+ *  channel's CSS hides them (see HiddenMessages), and the name isn't our
+ *  own. A name once ignored can later be ours (a guest name). */
 internal fun ChannelUiState.hidesMessagesFrom(username: String): Boolean =
-    isIgnoredName(username, ignored) && !username.equals(localUser, ignoreCase = true)
+    (isIgnoredName(username, ignored) || hiddenMessages.hides(username)) &&
+        !username.equals(localUser, ignoreCase = true)
+
+/** This state with [hidden] as whose messages the channel's CSS hides, and
+ *  everything from them taken out, as [withIgnored] does. */
+internal fun ChannelUiState.withHiddenMessages(hidden: HiddenMessages): ChannelUiState {
+    if (hidden == hiddenMessages) return this
+    val next = copy(hiddenMessages = hidden)
+    return next.copy(
+        messages = messages.removingAll { next.hidesMessagesFrom(it.username) },
+        unreadPm = unreadPm?.without { next.hidesMessagesFrom(it) }
+    )
+}
 
 /** This state with [ignored] (lowercased names) as the ignore list, and
  *  everything from those people taken out: their messages and PMs, and
@@ -197,6 +210,9 @@ data class ChannelUiState(
     /** Names the user has ignored, lowercased (see isIgnoredName): their
      *  messages and private messages are left out of [messages]. */
     val ignored: PersistentSet<String> = persistentSetOf(),
+    /** Whose messages the channel's own CSS hides, as the website does: a
+     *  spam bot's, say (see HiddenMessages). Left out of [messages] too. */
+    val hiddenMessages: HiddenMessages = HiddenMessages.NONE,
     val messages: PersistentList<ChatMessage> = persistentListOf(),
     val emotes: EmoteSet = EmoteSet.EMPTY,
     /** User list name colours from the channel's CSS (see ChannelStyle). */
@@ -1174,7 +1190,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                         channelScript = event.js
                         scriptStylesheets = sheets
                         cssReceived = true
-                        update { s -> s.copy(nameColors = style.nameColors) }
+                        update { s -> s.copy(nameColors = style.nameColors).withHiddenMessages(style.hiddenMessages) }
                         // Its emote effects come with its chat text styles
                         // (see refreshTextStyles), the linked stylesheets' too.
                         readLinkedStyles()

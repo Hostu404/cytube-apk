@@ -318,6 +318,16 @@ internal class SharedEmotePainter(
         share.setMoving(current, moving)
     }
 
+    /** The picture's own height in pixels when it's smaller than asked for:
+     *  Coil never enlarges one, so that's its real size (a channel's 1x1
+     *  marker emote, say). Null when it's as big as asked, or not here yet. */
+    val naturalHeightPx: Int?
+        get() {
+            val size = intrinsicSize
+            if (size.isUnspecified || size.height <= 0f) return null
+            return size.height.roundToInt().takeIf { it < key.heightPx }
+        }
+
     /** Width over height, once the picture or its still frame is here. */
     val shape: Float?
         get() {
@@ -407,10 +417,15 @@ internal class SharedEmotePainter(
 /**
  * The painter for an emote picture in a chat row, a Niconico comment or an
  * emote effect: [url] at [heightPx] tall, from its shared copy. [onShape]
- * hears its width over height once that's known (see EmoteAspect).
+ * hears its width over height once that's known, and its own height in
+ * pixels if it's smaller than [heightPx] (see EmoteAspect).
  */
 @Composable
-internal fun rememberSharedEmotePainter(url: String, heightPx: Int, onShape: (Float) -> Unit = {}): Painter {
+internal fun rememberSharedEmotePainter(
+    url: String,
+    heightPx: Int,
+    onShape: (ratio: Float, naturalHeightPx: Int?) -> Unit = { _, _ -> }
+): Painter {
     val context = LocalContext.current
     val held = LocalEmotesStill.current
     val painter = remember(url, heightPx) {
@@ -418,9 +433,10 @@ internal fun rememberSharedEmotePainter(url: String, heightPx: Int, onShape: (Fl
     }
     SideEffect { painter.setHeld(held) }
     val shape = painter.shape
+    val natural = painter.naturalHeightPx
     val latestOnShape by rememberUpdatedState(onShape)
-    LaunchedEffect(painter, shape) {
-        if (shape != null) latestOnShape(shape)
+    LaunchedEffect(painter, shape, natural) {
+        if (shape != null) latestOnShape(shape, natural)
     }
     return painter
 }

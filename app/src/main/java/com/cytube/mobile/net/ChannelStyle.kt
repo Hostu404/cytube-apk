@@ -48,7 +48,9 @@ class ChannelStyle(
     val motdBackground: ChannelBackground? = null,
     /** The stylesheets it @imports (https, not font or icon sets), which a
      *  channel's background can be in instead. */
-    val imports: List<String> = emptyList()
+    val imports: List<String> = emptyList(),
+    /** Whose chat messages it hides (see HiddenMessages). */
+    val hiddenMessages: HiddenMessages = HiddenMessages.NONE
 ) {
     companion object {
         val EMPTY = ChannelStyle(EmoteEffects.NONE, NameColors.NONE)
@@ -223,16 +225,38 @@ class EmoteEffects(
     /** Whether chat text is drawn the channel's way at all: with
      *  [textLooks], and the style and colour a filter writes into a
      *  message itself. */
-    val styledText: Boolean = false
+    val styledText: Boolean = false,
+    /** Pictures the CSS hides by address (`img[src="…"] {display: none}`,
+     *  an emote a channel turned off, say), as resolveMediaUrl gives them:
+     *  chat leaves them out, as the website does. */
+    val hiddenImages: Set<String> = emptySet()
 ) {
     /** The same, with chat text drawn the channel's way ([looks]) or not. */
     fun withTextLooks(looks: Map<String, TextLook>, styled: Boolean): EmoteEffects =
-        if (looks == textLooks && styled == styledText) this else EmoteEffects(modifiers, baseEmotePx, looks, styled)
+        if (looks == textLooks && styled == styledText) this
+        else EmoteEffects(modifiers, baseEmotePx, looks, styled, hiddenImages)
 
     companion object {
         /** CyTube's own default cap for .channel-emote. */
         const val DEFAULT_EMOTE_PX = 200f
         val NONE = EmoteEffects(emptyMap())
+    }
+}
+
+/**
+ * Whose chat messages a channel's CSS hides, as the website does: a rule
+ * hiding the message itself, `.chat-msg-Name {display: none}` for a name
+ * ([names]) or `div[class^='chat-msg-Spam'] {display: none}` for every name
+ * starting with it ([prefixes]), as channels hide a spam bot's many names.
+ * As on the page, the name has to match exactly, capitals and all.
+ */
+@Immutable
+data class HiddenMessages(val names: Set<String> = emptySet(), val prefixes: Set<String> = emptySet()) {
+    fun hides(username: String): Boolean =
+        username in names || prefixes.any { username.startsWith(it) }
+
+    companion object {
+        val NONE = HiddenMessages()
     }
 }
 
@@ -753,8 +777,23 @@ private class CssReader(css: String, private val base: String?) {
         val nextNext = LinkedHashMap<String, MutableMap<String, String>>()
         val colors = HashMap<String, Int>()
         var baseEmotePx = EmoteEffects.DEFAULT_EMOTE_PX
+        val hiddenImages = LinkedHashSet<String>()
+        val hiddenNames = LinkedHashSet<String>()
+        val hiddenPrefixes = LinkedHashSet<String>()
         for ((selectors, decls) in rules) {
+            val hides = decls["display"] == "none"
             for (selector in selectors) {
+                if (hides) {
+                    HIDDEN_IMAGE.matchEntire(selector)?.let { m ->
+                        resolveMediaUrl(m.groupValues[2]).takeIf { it.isNotEmpty() && hiddenImages.size < MAX_HIDDEN }?.let(hiddenImages::add)
+                    }
+                    HIDDEN_MESSAGES_FROM.matchEntire(selector)?.let { m ->
+                        if (hiddenNames.size < MAX_HIDDEN) hiddenNames += m.groupValues[1]
+                    }
+                    HIDDEN_MESSAGES_STARTING.matchEntire(selector)?.let { m ->
+                        if (m.groupValues[2].isNotEmpty() && hiddenPrefixes.size < MAX_HIDDEN) hiddenPrefixes += m.groupValues[2]
+                    }
+                }
                 MOD_SELF.matchEntire(selector)?.let { self.getOrPut(it.groupValues[1]) { LinkedHashMap() }.putAll(decls) }
                 MOD_NEXT.matchEntire(selector)?.let { next.getOrPut(it.groupValues[1]) { LinkedHashMap() }.putAll(decls) }
                 MOD_NEXT_NEXT.matchEntire(selector)?.let { nextNext.getOrPut(it.groupValues[1]) { LinkedHashMap() }.putAll(decls) }
@@ -813,10 +852,12 @@ private class CssReader(css: String, private val base: String?) {
         } else null to null
         val looks = runCatching { textLooks(vars) }.getOrDefault(emptyMap())
         return ChannelStyle(
-            EmoteEffects(modifiers, baseEmotePx, looks), nameColors,
+            EmoteEffects(modifiers, baseEmotePx, looks, hiddenImages = hiddenImages),
+            nameColors,
             pageBackground = page ?: nestedPage,
             motdBackground = motd ?: nestedMotd,
-            imports = imports.toList()
+            imports = imports.toList(),
+            hiddenMessages = HiddenMessages(hiddenNames, hiddenPrefixes)
         )
     }
 
@@ -1074,6 +1115,9 @@ private const val MAX_TOKEN_CHARS = 32
 private const val MAX_FUNCTIONS = 16
 private const val MAX_KEYFRAMES = 64
 private const val MAX_MODIFIERS = 300
+
+/** The most pictures, names and name prefixes read as hidden. */
+private const val MAX_HIDDEN = 500
 private const val MIN_ANIMATION_MS = 50L
 private const val MAX_ANIMATION_MS = 3_600_000L
 private const val MAX_DELAY_MS = 60_000L
@@ -1104,6 +1148,15 @@ private val MOD_SELF = Regex("^$TITLE$")
 private val MOD_NEXT = Regex("^$TITLE\\+$EMOTE$")
 private val MOD_NEXT_NEXT = Regex("^$TITLE\\+$EMOTE\\+$EMOTE$")
 private val NAME_CLASS = Regex("^\\.userlist_(siteadmin|owner|op|guest|item)$")
+
+/** A picture by its address: img[src="…"], .channel-emote[src='…']. */
+private val HIDDEN_IMAGE = Regex("""^(?:img)?(?:\.channel-emote)?\[src=(["'])(.+?)\1]$""")
+
+/** A chat message by its sender's name, exactly: .chat-msg-Name, div.chat-msg-Name. */
+private val HIDDEN_MESSAGES_FROM = Regex("""^(?:div)?\.chat-msg-([^\s.:#\[\]>+~(),]+)$""")
+
+/** Chat messages from every name starting with one: div[class^='chat-msg-Spam']. */
+private val HIDDEN_MESSAGES_STARTING = Regex("""^(?:div)?\[class\^=(["'])chat-msg-(.*?)\1]$""")
 
 /** Selectors that set the page's background on CyTube's channel page:
  *  body > #wrap > #mainpage. */

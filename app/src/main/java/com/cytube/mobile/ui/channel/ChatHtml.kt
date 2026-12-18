@@ -422,6 +422,15 @@ object ChatHtml {
                             val drawsEffects = ctx.showImages && !ctx.dropImages && !ctx.inHiddenSpoiler
                             when {
                                 ctx.dropImages -> Unit
+                                // A picture the channel's CSS hides by its
+                                // address (an emote it turned off, say): left
+                                // out, as on the website, with the space after
+                                // it. A modifier waiting for it acted on it.
+                                src in ctx.effects.hiddenImages -> {
+                                    flushStack(builder, ctx)
+                                    if (isEmote) ctx.pendingModifier = null
+                                    ctx.swallowLeadingSpace = true
+                                }
                                 // A modifier emote: hidden (if the channel hides
                                 // it) and remembered for the emote after it.
                                 // Hidden ones don't count towards the emote cap.
