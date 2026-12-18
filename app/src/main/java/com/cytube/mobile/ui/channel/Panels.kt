@@ -2098,8 +2098,12 @@ private fun ChatRow(
             inlineContent = if (namePrefix != null && flairInline.isNotEmpty()) inline + flairInline else inline,
             // The channel's look for this person's messages, if it has one
             // (its own colours in the text still win, as on the page).
+            // and for its kind (a /me action, a shout), which is on the
+            // text itself on the page, so over this person's.
             style = aligned(MaterialTheme.typography.bodyMedium).let { base ->
                 flair?.messageLook?.let { base.merge(ChatHtml.styleOf(it)) } ?: base
+            }.let { base ->
+                ChatHtml.kindLookOf(emotes.effects, msg.addClass)?.let { base.merge(ChatHtml.styleOf(it)) } ?: base
             },
             onTextLayout = { layout = it },
             modifier = Modifier

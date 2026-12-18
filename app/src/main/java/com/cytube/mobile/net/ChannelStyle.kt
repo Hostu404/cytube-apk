@@ -276,7 +276,19 @@ data class TextLook(
     /** Its colour changing over time (a rainbow): keyframes that set the
      *  colour, or turn its hue; or its glow moving (keyframes that set its
      *  text-shadow). */
-    val animation: CssAnimation? = null
+    val animation: CssAnimation? = null,
+    /** Space between its letters, in em (letter-spacing; px as a share of
+     *  the page's 16px). */
+    val letterSpacingEm: Float? = null,
+    /** In small capitals (font-variant: small-caps, petite-caps). */
+    val smallCaps: Boolean? = null,
+    /** Its letters' case: "upper", "lower" or "capitalize" (text-transform);
+     *  "none" for as written. */
+    val textCase: String? = null,
+    /** The kind of typeface it asks for, of those every phone has:
+     *  "monospace", "serif" or "cursive"; "sans-serif" for the usual. No
+     *  font is ever downloaded. */
+    val fontFamily: String? = null
 ) {
     /** These, with [under]'s for whatever these don't set. */
     fun over(under: TextLook): TextLook = TextLook(
@@ -289,7 +301,11 @@ data class TextLook(
         scale ?: under.scale,
         shadow ?: under.shadow,
         gradient ?: under.gradient,
-        animation ?: under.animation
+        animation ?: under.animation,
+        letterSpacingEm ?: under.letterSpacingEm,
+        smallCaps ?: under.smallCaps,
+        textCase ?: under.textCase,
+        fontFamily ?: under.fontFamily
     )
 
     /** Whether its colour or glow changes over time (see [colorAt] and
@@ -1575,10 +1591,66 @@ private fun textLookOf(decls: Map<String, String>): TextLook? {
         strike = decoration?.let { "line-through" in it },
         scale = decls["font-size"]?.let(::fontScale),
         shadow = decls["text-shadow"]?.let(::textShadow),
-        gradient = gradient?.takeIf { it.size >= 2 }
+        gradient = gradient?.takeIf { it.size >= 2 },
+        letterSpacingEm = decls["letter-spacing"]?.let(::letterSpacing),
+        smallCaps = (decls["font-variant-caps"] ?: decls["font-variant"])?.trim()?.lowercase()?.let {
+            if (it == "normal") false else if ("small-caps" in it || "petite-caps" in it) true else null
+        },
+        textCase = decls["text-transform"]?.trim()?.lowercase()?.let {
+            when (it) {
+                "uppercase" -> "upper"
+                "lowercase" -> "lower"
+                "capitalize" -> "capitalize"
+                "none" -> "none"
+                else -> null
+            }
+        },
+        fontFamily = (decls["font-family"] ?: decls["font"]?.let(::fontShorthandFamily))?.let(::genericFamily)
     )
     return look.takeIf { it != TextLook() }
 }
+
+/** letter-spacing in em: em as is, px as a share of the page's 16px;
+ *  within reason. Null for normal or what can't be read. */
+private fun letterSpacing(value: String): Float? {
+    val v = cssValue(value.trim().split(WHITESPACE).first()) ?: return null
+    val em = when (v.unit) {
+        "em", "rem" -> v.number
+        "px", "" -> v.number / 16f
+        "pt" -> v.number * 4f / 3f / 16f
+        else -> return null
+    }
+    return em.takeIf { it.isFinite() }?.coerceIn(-0.1f, 0.5f)
+}
+
+/** The family list in a font shorthand: what comes after its size
+ *  ("bold 16px/1.2 Verdana, sans-serif"). */
+private fun fontShorthandFamily(value: String): String? {
+    val m = FONT_SIZE_IN_SHORTHAND.find(value) ?: return null
+    return value.substring(m.range.last + 1).trim().takeIf { it.isNotEmpty() }
+}
+
+/** The first family in [list] the app can show: a generic one, or a
+ *  well-known font of that kind. Null for one it can't (a font the page
+ *  would download), or for the usual sans-serif. */
+private fun genericFamily(list: String): String? {
+    for (raw in list.split(',')) {
+        val name = raw.trim().trim('"', '\'').lowercase()
+        when {
+            name == "monospace" || name in MONOSPACE_FONTS -> return "monospace"
+            name == "serif" || name in SERIF_FONTS -> return "serif"
+            name == "cursive" || name in CURSIVE_FONTS -> return "cursive"
+            name == "sans-serif" || name in SANS_FONTS -> return "sans-serif"
+        }
+    }
+    return null
+}
+
+private val FONT_SIZE_IN_SHORTHAND = Regex("\\d*\\.?\\d+(?:px|pt|em|rem|%)(?:\\s*/\\s*\\S+)?|\\b(?:xx-small|x-small|small|medium|large|x-large|xx-large|smaller|larger)\\b")
+private val MONOSPACE_FONTS = setOf("courier", "courier new", "consolas", "monaco", "lucida console", "menlo", "source code pro", "ubuntu mono", "dejavu sans mono", "fira code", "fira mono")
+private val SERIF_FONTS = setOf("times", "times new roman", "georgia", "garamond", "palatino", "palatino linotype", "book antiqua", "cambria")
+private val CURSIVE_FONTS = setOf("comic sans ms", "comic sans", "brush script mt", "lucida handwriting", "segoe script")
+private val SANS_FONTS = setOf("arial", "helvetica", "verdana", "tahoma", "trebuchet ms", "segoe ui", "roboto", "open sans", "geneva")
 
 /** What a style="…" written into a chat message (by a channel's filter)
  *  does to its text; null for nothing. */

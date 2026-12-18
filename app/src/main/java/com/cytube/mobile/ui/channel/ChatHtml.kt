@@ -118,6 +118,10 @@ object ChatHtml {
         /** Something shows on the current line (see startLine). */
         var lineHasContent = false
 
+        /** The case its text is shown in, from the look of what it's in
+         *  (TextLook.textCase); null for as written. */
+        var textCase: String? = null
+
         /** Emotes drawn so far, for the channel script's limit (see
          *  EmoteEffects.emotesPerMessage). */
         var emotesDrawn = 0
@@ -433,6 +437,11 @@ object ChatHtml {
                     else next is Element && isLineBox(next, ctx.effects)
                     if (endsLine) text = text.trimEnd()
                     if (text.isEmpty()) continue
+                    // In the case the channel shows it in; not an address,
+                    // whose letters' case can matter.
+                    ctx.textCase?.let { case ->
+                        if (case != "none" && "://" !in text && "www." !in text) text = recased(text, case)
+                    }
                     if (text.isNotBlank()) beforeContent(builder, ctx)
                     if (ctx.inHiddenSpoiler) builder.append(text)
                     else builder.appendLinkified(text)
@@ -448,8 +457,10 @@ object ChatHtml {
                     // The channel's look for it (a filter's class, or the style
                     // and colour written on it), around whatever the tag does.
                     // Never inside a hidden spoiler: a colour would show it.
-                    val pushed = if (ctx.inHiddenSpoiler || !ctx.effects.styledText) 0
-                    else lookOf(child, ctx)?.let { pushLook(it, builder, ctx) } ?: 0
+                    val look = if (ctx.inHiddenSpoiler || !ctx.effects.styledText) null else lookOf(child, ctx)
+                    val pushed = look?.let { pushLook(it, builder, ctx) } ?: 0
+                    val outerCase = ctx.textCase
+                    look?.textCase?.let { ctx.textCase = it }
                     // What its classes do to the emotes inside it, as a
                     // chat filter's <span class="dogflip"> does on the page.
                     val outerFx = ctx.classFx
@@ -634,6 +645,7 @@ object ChatHtml {
                         else -> walk(child, builder, ctx)
                     }
                     ctx.classFx = outerFx
+                    ctx.textCase = outerCase
                     repeat(pushed) { builder.pop() }
                     if (box && ctx.lineHasContent) ctx.pendingBreak = true
                 }
@@ -682,6 +694,22 @@ object ChatHtml {
         "h3", "h4", "h5", "h6", "tr", "hr", "pre", "header", "footer", "article", "aside", "nav",
         "figure", "figcaption", "dl", "dt", "dd", "address", "main", "form", "fieldset", "caption"
     )
+
+    /** [text] in [case] ("upper", "lower", "capitalize"). */
+    private fun recased(text: String, case: String): String = when (case) {
+        "upper" -> text.uppercase()
+        "lower" -> text.lowercase()
+        "capitalize" -> WORD_START.replace(text) { it.value.uppercase() }
+        else -> text
+    }
+
+    private val WORD_START = Regex("(?<![\\p{L}\\p{N}'])\\p{L}")
+
+    /** How the channel draws a kind of message by the class CyTube gives it
+     *  on the page ([addClass]: a /me action, a shout, a poll notice), from
+     *  its CSS; null for as usual. Greentext has its own (see render). */
+    fun kindLookOf(effects: EmoteEffects, addClass: String?): TextLook? =
+        addClass?.takeIf { it != "greentext" }?.let { effects.textLooks[it] }
 
     /** Whether [el] is on lines of its own: a box by its tag (unless the
      *  CSS keeps its class within a line), or by its class's display. */
@@ -786,7 +814,16 @@ object ChatHtml {
             fontStyle = look.italic?.let { if (it) FontStyle.Italic else FontStyle.Normal },
             background = look.background?.let { Color(it) } ?: Color.Unspecified,
             textDecoration = decoration,
-            shadow = look.shadow?.let { Shadow(Color(it.color), Offset(it.x * CSS_PX, it.y * CSS_PX), it.blur * CSS_PX) }
+            shadow = look.shadow?.let { Shadow(Color(it.color), Offset(it.x * CSS_PX, it.y * CSS_PX), it.blur * CSS_PX) },
+            letterSpacing = look.letterSpacingEm?.em ?: TextUnit.Unspecified,
+            fontFeatureSettings = if (look.smallCaps == true) "smcp" else null,
+            fontFamily = when (look.fontFamily) {
+                "monospace" -> FontFamily.Monospace
+                "serif" -> FontFamily.Serif
+                "cursive" -> FontFamily.Cursive
+                "sans-serif" -> FontFamily.SansSerif
+                else -> null
+            }
         )
         val gradient = look.gradient ?: return style
         return style.merge(SpanStyle(brush = Brush.horizontalGradient(gradient.map { Color(readableArgb(it, PAGE)) })))
