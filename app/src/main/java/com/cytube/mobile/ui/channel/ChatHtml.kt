@@ -7,6 +7,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import com.cytube.mobile.net.EmoteEffects
+import com.cytube.mobile.net.EmoteLimit
 import com.cytube.mobile.net.EmoteModifier
 import com.cytube.mobile.net.EmoteSet
 import com.cytube.mobile.net.resolveMediaUrl
@@ -64,26 +65,17 @@ object ChatHtml {
     private val GREENTEXT = Color(0xFF789922)
     private val SPOILER = Color(0xFF444444)
 
-    /** A single message never renders more than this many emotes: the first
-     *  [MAX_EMOTES_PER_MESSAGE] are shown and any after that are left out
-     *  (not even as alt text), while the rest of the message is kept. Caps the
-     *  cost of a deliberately emote-spammed line and keeps chat rows from
-     *  growing unbounded. Also the ceiling for big "solo" emotes, see
-     *  [Rendered.soloEmoteCount], since a message can never show more. */
-    private const val MAX_EMOTES_PER_MESSAGE = 3
+    /** A message of nothing but emotes shows them big when there are at most
+     *  this many (see [Rendered.soloEmoteCount]); more show at the usual
+     *  size, so a long line of them doesn't take over the chat. How many a
+     *  message shows at all is the channel's to say (see EmoteLimit). */
+    private const val MAX_SOLO_EMOTES = 3
 
     /** Parsed messages kept (and, separately, link-coloured copies). The
      *  chat panel holds 300 messages, and a message can be parsed with
      *  different options (spoilers revealed, images dropped), so this keeps
      *  a full scrollback warm with room to spare. */
     private const val RENDER_CACHE_SIZE = 600
-
-    /** Threaded through [walk]/[styled] for the lifetime of a single
-     *  [render] call so the cap applies per-message, not globally. */
-    private class EmoteBudget(var remaining: Int = MAX_EMOTES_PER_MESSAGE) {
-        /** True (and consumes one) iff an emote is still allowed here. */
-        fun take(): Boolean = if (remaining > 0) { remaining--; true } else false
-    }
 
     /** Everything [walk]/[styled]/[spoiler] need for the lifetime of a single
      *  [render] call, bundled up so adding a new option (like the spoiler
@@ -93,7 +85,6 @@ object ChatHtml {
         val showImages: Boolean,
         val dropImages: Boolean,
         val images: MutableList<String>,
-        val budget: EmoteBudget,
         val revealSpoilers: Boolean,
         val revealedSpoilers: Set<Int>,
         val effects: EmoteEffects = EmoteEffects.NONE,
@@ -119,7 +110,8 @@ object ChatHtml {
          *  order. */
         var spoilerIndex = 0
 
-        /** True once any emote has been left out for being over the cap. */
+        /** True once any emote has been left out for being past the
+         *  channel's own limit (see EmoteLimit). */
         var droppedEmote = false
 
         /** Inside a spoiler that's still hidden: its links and emotes are
@@ -139,7 +131,7 @@ object ChatHtml {
         /**
          * Nonzero when the message is ENTIRELY emotes — no other visible
          * text — so they can render big without the row taking over the
-         * chat (at most [MAX_EMOTES_PER_MESSAGE] of them, the cap). A ":smile:" typed
+         * chat (only for [MAX_SOLO_EMOTES] of them or fewer). A ":smile:" typed
          * mid-sentence never sets this; only a message that is just emotes,
          * the case where making them bigger doesn't cost anything (there's
          * no surrounding text for a taller row to crowd).
@@ -305,7 +297,7 @@ object ChatHtml {
         val images = mutableListOf<String>()
         val body = Jsoup.parseBodyFragment(html).body()
         val ctx = RenderCtx(
-            key.showImages, key.dropImages, images, EmoteBudget(),
+            key.showImages, key.dropImages, images,
             key.revealSpoilers, key.revealedSpoilers, emotes.effects, emotes
         )
 
@@ -373,7 +365,27 @@ object ChatHtml {
         val covered = BooleanArray(annotated.text.length)
         for (span in spans) for (i in span.start until span.end) covered[i] = true
         val hasOtherText = annotated.text.withIndex().any { (i, ch) -> !covered[i] && !ch.isWhitespace() }
-        return if (hasOtherText) 0 else spans.size
+        return if (hasOtherText || spans.size > MAX_SOLO_EMOTES) 0 else spans.size
+    }
+
+    /** Whether the channel's own limit on emotes in a message (see
+     *  EmoteLimit) hides [img], by its place among what's beside it, as its
+     *  CSS does on the website. */
+    private fun limitHides(img: Element, limits: List<EmoteLimit>): Boolean {
+        if (limits.isEmpty() || img.normalName() != "img") return false
+        val emote = img.hasClass("channel-emote")
+        return limits.any { limit ->
+            fun Element.counts() = normalName() == "img" && (!limit.emotesOnly || hasClass("channel-emote"))
+            if (limit.emotesOnly && !emote) return@any false
+            val before = generateSequence(img.previousElementSibling()) { it.previousElementSibling() }
+            val place = 1 + when (limit.counting) {
+                EmoteLimit.Counting.OF_TYPE -> before.count { it.normalName() == "img" }
+                EmoteLimit.Counting.CHILD -> img.elementSiblingIndex()
+                EmoteLimit.Counting.FOLLOWING -> before.count { it.counts() }
+                EmoteLimit.Counting.ADJACENT -> before.takeWhile { it.counts() }.count()
+            }
+            place >= limit.from
+        }
     }
 
     private fun walk(node: Node, builder: AnnotatedString.Builder, ctx: RenderCtx) {
@@ -420,6 +432,9 @@ object ChatHtml {
                             val isEmote = child.hasClass("channel-emote")
                             val modifier = if (isEmote) ctx.effects.modifiers[child.attr("title")] else null
                             val drawsEffects = ctx.showImages && !ctx.dropImages && !ctx.inHiddenSpoiler
+                            // Past the channel's own limit on emotes in a
+                            // message, if it has one: left out, as there.
+                            val limited = limitHides(child, ctx.effects.emoteLimits)
                             when {
                                 ctx.dropImages -> Unit
                                 // A picture the channel's CSS hides by its
@@ -432,15 +447,16 @@ object ChatHtml {
                                     ctx.swallowLeadingSpace = true
                                 }
                                 // A modifier emote: hidden (if the channel hides
-                                // it) and remembered for the emote after it.
-                                // Hidden ones don't count towards the emote cap.
+                                // it) and remembered for the emote after it,
+                                // which it acts on even if the limit hides it.
                                 modifier != null && drawsEffects -> {
                                     flushStack(builder, ctx)
                                     ctx.pendingModifier = modifier
                                     ctx.pendingModifierCode = alt
-                                    if (modifier.hidden) {
+                                    if (modifier.hidden || limited) {
+                                        if (limited) ctx.droppedEmote = true
                                         ctx.swallowLeadingSpace = true
-                                    } else if (src.isNotBlank() && ctx.budget.take()) {
+                                    } else if (src.isNotBlank()) {
                                         appendEmote(builder, ctx, src, alt.ifBlank { "[emote]" })
                                     }
                                 }
@@ -449,7 +465,7 @@ object ChatHtml {
                                     val code = alt.ifBlank { "[emote]" }
                                     val base = ctx.stackBase
                                     when {
-                                        !ctx.budget.take() -> {
+                                        limited -> {
                                             flushStack(builder, ctx)
                                             ctx.pendingModifier = null
                                             ctx.droppedEmote = true
@@ -480,7 +496,7 @@ object ChatHtml {
                                 !isEmote && ctx.showImages && !ctx.inHiddenSpoiler &&
                                     ctx.emotes.inChannelImageFolder(src) -> {
                                     flushStack(builder, ctx)
-                                    if (ctx.budget.take()) {
+                                    if (!limited) {
                                         ctx.images.add(src)
                                         builder.pushStringAnnotation(PICTURE_TAG, src)
                                         builder.appendInlineContent(src, alt.ifBlank { "[image]" })
@@ -511,13 +527,12 @@ object ChatHtml {
                                         }
                                     }
                                 }
-                                // Cap applies to every image with a src,
-                                // whether or not it's drawn as a picture. (With
+                                // Past the channel's limit: left out entirely
+                                // (no alt-text placeholder either), with the
+                                // space after it, as the website hides it. (With
                                 // images off, emote codes aren't turned into
                                 // images in the first place and stay as text.)
-                                // Once the budget is spent, the rest are left
-                                // out entirely (no alt-text placeholder either).
-                                !ctx.budget.take() -> {
+                                limited -> {
                                     ctx.droppedEmote = true
                                     ctx.swallowLeadingSpace = true
                                 }

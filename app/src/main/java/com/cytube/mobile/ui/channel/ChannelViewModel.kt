@@ -538,9 +538,12 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         // The channel's own last, so its looks are the ones kept.
         val looks = if (!styled) emptyMap()
         else styles.asReversed().fold(emptyMap<String, TextLook>()) { all, style -> all + style.effects.textLooks }
-        val effects = ownStyle.effects.withTextLooks(looks, styled)
+        // A limit on emotes in a message from any of them (see EmoteLimit).
+        val limits = styles.flatMap { it.effects.emoteLimits }.distinct()
+        val effects = ownStyle.effects.withTextLooks(looks, styled).withEmoteLimits(limits)
         fun sameAs(now: EmoteEffects) = now.modifiers === effects.modifiers && now.baseEmotePx == effects.baseEmotePx &&
-            now.styledText == effects.styledText && now.textLooks == effects.textLooks
+            now.styledText == effects.styledText && now.textLooks == effects.textLooks &&
+            now.emoteLimits == effects.emoteLimits
         // A switch still being got ready is for older styles.
         textStylesJob?.cancel()
         val shown = _state.value

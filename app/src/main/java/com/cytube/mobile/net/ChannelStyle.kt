@@ -314,12 +314,20 @@ class EmoteEffects(
     /** Pictures the CSS hides by address (`img[src="…"] {display: none}`,
      *  an emote a channel turned off, say), as resolveMediaUrl gives them:
      *  chat leaves them out, as the website does. */
-    val hiddenImages: Set<String> = emptySet()
+    val hiddenImages: Set<String> = emptySet(),
+    /** The channel's own limits on emotes in a message (see EmoteLimit);
+     *  empty for none, and every emote shows. */
+    val emoteLimits: List<EmoteLimit> = emptyList()
 ) {
     /** The same, with chat text drawn the channel's way ([looks]) or not. */
     fun withTextLooks(looks: Map<String, TextLook>, styled: Boolean): EmoteEffects =
         if (looks == textLooks && styled == styledText) this
-        else EmoteEffects(modifiers, baseEmotePx, looks, styled, hiddenImages)
+        else EmoteEffects(modifiers, baseEmotePx, looks, styled, hiddenImages, emoteLimits)
+
+    /** The same, with [limits] on emotes in a message. */
+    fun withEmoteLimits(limits: List<EmoteLimit>): EmoteEffects =
+        if (limits == emoteLimits) this
+        else EmoteEffects(modifiers, baseEmotePx, textLooks, styledText, hiddenImages, limits)
 
     companion object {
         /** CyTube's own default cap for .channel-emote. */
@@ -866,6 +874,7 @@ private class CssReader(css: String, private val base: String?) {
         val hiddenImages = LinkedHashSet<String>()
         val hiddenNames = LinkedHashSet<String>()
         val hiddenPrefixes = LinkedHashSet<String>()
+        val emoteLimits = ArrayList<EmoteLimit>()
         val pageFilters = PageFilterReader()
         val flairs = NameFlairReader()
         for ((selectors, decls, important) in rules) {
@@ -876,6 +885,7 @@ private class CssReader(css: String, private val base: String?) {
             for (selector in selectors) {
                 flairs.add(selector, decls)
                 if (hides) {
+                    if (emoteLimits.size < MAX_EMOTE_LIMITS) emoteLimitOf(selector)?.let(emoteLimits::add)
                     HIDDEN_IMAGE.matchEntire(selector)?.let { m ->
                         resolveMediaUrl(m.groupValues[2]).takeIf { it.isNotEmpty() && hiddenImages.size < MAX_HIDDEN }?.let(hiddenImages::add)
                     }
@@ -955,7 +965,7 @@ private class CssReader(css: String, private val base: String?) {
         } else null to null
         val looks = runCatching { textLooks(vars) }.getOrDefault(emptyMap())
         return ChannelStyle(
-            EmoteEffects(modifiers, baseEmotePx, looks, hiddenImages = hiddenImages),
+            EmoteEffects(modifiers, baseEmotePx, looks, hiddenImages = hiddenImages, emoteLimits = emoteLimits.distinct()),
             nameColors,
             pageBackground = page ?: nestedPage,
             motdBackground = motd ?: nestedMotd,
