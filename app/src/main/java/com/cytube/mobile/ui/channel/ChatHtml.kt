@@ -7,7 +7,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import com.cytube.mobile.net.EmoteEffects
-import com.cytube.mobile.net.declarations
 import com.cytube.mobile.net.EmoteLimit
 import com.cytube.mobile.net.EmoteModifier
 import com.cytube.mobile.net.EmoteSet
@@ -73,13 +72,6 @@ object ChatHtml {
      *  message shows at all is the channel's to say (see EmoteLimit). */
     private const val MAX_SOLO_EMOTES = 3
 
-    /** Pictures and emotes shown in the channel notice at most: plenty for
-     *  a notice that's a wall of them, never enough to run out of memory. */
-    private const val MAX_NOTICE_PICTURES = 150
-
-    /** The most a picture's HTML may size it, in pixels. */
-    private const val MAX_PICTURE_SIDE = 4_000f
-
     /** Parsed messages kept (and, separately, link-coloured copies). The
      *  chat panel holds 300 messages, and a message can be parsed with
      *  different options (spoilers revealed, images dropped), so this keeps
@@ -97,16 +89,10 @@ object ChatHtml {
         val revealSpoilers: Boolean,
         val revealedSpoilers: Set<Int>,
         val effects: EmoteEffects = EmoteEffects.NONE,
-        val emotes: EmoteSet = EmoteSet.EMPTY,
-        /** The channel notice: its pictures shown (see [render]). */
-        val notice: Boolean = false
+        val emotes: EmoteSet = EmoteSet.EMPTY
     ) {
         /** Emotes drawn with a channel modifier, by inline content id. */
         val fx = HashMap<String, EmoteFx>()
-        /** The notice's pictures' sizes, as its HTML gives them. */
-        val pictureSizes = HashMap<String, PictureSize>()
-        /** Pictures and emotes in the notice so far. */
-        var noticePictures = 0
 
         /** Text whose colour changes over time, in TEXT_FX_TAG order. */
         val textFx = ArrayList<TextLook>()
@@ -176,15 +162,8 @@ object ChatHtml {
         val fx: Map<String, EmoteFx> = emptyMap(),
         /** Text whose colour changes over time (a channel's rainbow), by
          *  the index its TEXT_FX_TAG carries. */
-        val textFx: List<TextLook> = emptyList(),
-        /** The notice's pictures' sizes, by inline content id, where its
-         *  HTML gives them (see [render]'s notice). */
-        val pictureSizes: Map<String, PictureSize> = emptyMap()
+        val textFx: List<TextLook> = emptyList()
     )
-
-    /** A picture's size as its HTML gives it (width and height attributes,
-     *  or its style's), in CSS pixels; null for either it doesn't give. */
-    data class PictureSize(val width: Float?, val height: Float?)
 
     /**
      * An emote drawn with one of the channel's modifiers (see ChannelStyle):
@@ -209,8 +188,7 @@ object ChatHtml {
         val emotesId: Long,
         val dropImages: Boolean,
         val revealSpoilers: Boolean,
-        val revealedSpoilers: Set<Int>,
-        val notice: Boolean = false
+        val revealedSpoilers: Set<Int>
     )
 
     /** Parsed messages, always built with an unspecified link colour so the
@@ -280,15 +258,7 @@ object ChatHtml {
          * the user has already tapped open — see ChatRow's per-message
          * reveal state. Ignored when [revealSpoilers] is true.
          */
-        revealedSpoilers: Set<Int> = emptySet(),
-        /**
-         * The channel notice, written by the channel itself: its pictures
-         * are shown, as on the website (not just the channel's own image
-         * folder's, as in chat), up to [MAX_NOTICE_PICTURES], with the
-         * sizes its HTML gives them (Rendered.pictureSizes); chat's emote
-         * limits and modifiers don't come into it. Needs [showImages].
-         */
-        notice: Boolean = false
+        revealedSpoilers: Set<Int> = emptySet()
     ): Rendered {
         val cacheKey = RenderCacheKey(
             raw = raw,
@@ -297,8 +267,7 @@ object ChatHtml {
             emotesId = if (showImages || dropImages || emotes.effects.styledText) emotes.id else 0L,
             dropImages = dropImages,
             revealSpoilers = revealSpoilers,
-            revealedSpoilers = revealedSpoilers,
-            notice = notice && showImages
+            revealedSpoilers = revealedSpoilers
         )
         val base = renderBase(cacheKey, emotes)
         if (linkColor == Color.Unspecified) return base
@@ -349,8 +318,7 @@ object ChatHtml {
         val body = Jsoup.parseBodyFragment(html).body()
         val ctx = RenderCtx(
             key.showImages, key.dropImages, images,
-            key.revealSpoilers, key.revealedSpoilers, emotes.effects, emotes,
-            notice = key.notice
+            key.revealSpoilers, key.revealedSpoilers, emotes.effects, emotes
         )
 
         var annotated = buildAnnotatedString {
@@ -370,10 +338,7 @@ object ChatHtml {
         // so it sits on its own line there; shown here as its link, that
         // break was left as an empty line at the top of the message.
         annotated = annotated.trimEnds()
-        val result = Rendered(
-            annotated, images, soloEmoteCount(annotated, images), ctx.fx.toMap(), ctx.textFx.toList(),
-            ctx.pictureSizes.toMap()
-        )
+        val result = Rendered(annotated, images, soloEmoteCount(annotated, images), ctx.fx.toMap(), ctx.textFx.toList())
         synchronized(renderCache) {
             renderCache.put(key, result)
         }
@@ -523,13 +488,11 @@ object ChatHtml {
                             val alt = child.attr("alt").ifBlank { child.attr("title") }
                             val isEmote = child.hasClass("channel-emote")
                             val modifier = if (isEmote) ctx.effects.modifiers[child.attr("title")] else null
-                            val drawsEffects = ctx.showImages && !ctx.dropImages && !ctx.inHiddenSpoiler && !ctx.notice
+                            val drawsEffects = ctx.showImages && !ctx.dropImages && !ctx.inHiddenSpoiler
                             // Past the channel's own limit on emotes in a
-                            // message, if it has one: left out, as there. (In
-                            // the notice, only past its own limit.)
-                            val limited = if (ctx.notice) ctx.noticePictures >= MAX_NOTICE_PICTURES else
-                                limitHides(child, ctx.effects.emoteLimits) ||
-                                    (isEmote && ctx.effects.emotesPerMessage?.let { ctx.emotesDrawn >= it } == true)
+                            // message, if it has one: left out, as there.
+                            val limited = limitHides(child, ctx.effects.emoteLimits) ||
+                                (isEmote && ctx.effects.emotesPerMessage?.let { ctx.emotesDrawn >= it } == true)
                             when {
                                 ctx.dropImages -> Unit
                                 // A picture the channel's CSS hides by its
@@ -588,18 +551,12 @@ object ChatHtml {
                                 // A picture from the channel's own image folder,
                                 // where its emotes live: its scripts' (a rolled
                                 // Pokémon, say), shown as a picture like before.
-                                // And any of the notice's own, as on the website.
                                 !isEmote && ctx.showImages && !ctx.inHiddenSpoiler &&
-                                    (ctx.emotes.inChannelImageFolder(src) ||
-                                        (ctx.notice && src.startsWith("https://", ignoreCase = true))) -> {
+                                    ctx.emotes.inChannelImageFolder(src) -> {
                                     flushStack(builder, ctx)
                                     if (!limited) {
                                         beforeContent(builder, ctx)
                                         ctx.images.add(src)
-                                        if (ctx.notice) {
-                                            ctx.noticePictures++
-                                            pictureSize(child)?.let { ctx.pictureSizes.putIfAbsent(src, it) }
-                                        }
                                         builder.pushStringAnnotation(PICTURE_TAG, src)
                                         builder.appendInlineContent(src, alt.ifBlank { "[image]" })
                                         builder.pop()
@@ -608,10 +565,6 @@ object ChatHtml {
                                         ctx.swallowLeadingSpace = true
                                     }
                                 }
-                                // One in the notice that can't be loaded (inline
-                                // bytes, an address with nowhere to load it
-                                // from): its words, if it has any.
-                                !isEmote && ctx.notice -> if (alt.isNotBlank()) appendVisible(builder, ctx, alt)
                                 // Any other picture (a channel's chat filter
                                 // turning a posted image link into an <img>) is
                                 // shown as the link, never loaded.
@@ -883,22 +836,10 @@ object ChatHtml {
     private fun appendEmote(builder: AnnotatedString.Builder, ctx: RenderCtx, src: String, code: String) {
         beforeContent(builder, ctx)
         ctx.emotesDrawn++
-        if (ctx.notice) ctx.noticePictures++
         ctx.images.add(src)
         builder.pushStringAnnotation(EMOTE_TAG, code)
         builder.appendInlineContent(src, code)
         builder.pop()
-    }
-
-    /** [img]'s size as its HTML gives it: its width and height attributes,
-     *  or its style's, in pixels; null if it gives neither. */
-    private fun pictureSize(img: Element): PictureSize? {
-        val style = img.attr("style").takeIf { it.isNotBlank() }?.let(::declarations).orEmpty()
-        fun size(name: String) = (style[name] ?: img.attr(name)).trim().lowercase().removeSuffix("px").trim()
-            .toFloatOrNull()?.takeIf { it.isFinite() && it >= 1f }?.coerceAtMost(MAX_PICTURE_SIDE)
-        val width = size("width")
-        val height = size("height")
-        return if (width == null && height == null) null else PictureSize(width, height)
     }
 
     /** An emote (or two, stacked) drawn with a modifier. Tapping it inserts

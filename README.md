@@ -84,8 +84,7 @@ The channel's chat over fullscreen video, down one side, and fully usable: scrol
 * Browse and join channels, with favorites and recently joined
 * Add videos to the playlist from a link (phone), with **Play next** if the channel allows it. Links from your phone's share sheet work as they are: YouTube mobile, Shorts and `youtu.be` links, links pasted with a title around them, and short links like `t.co`
 * Vote in polls; results stay visible after a poll closes
-* User list, password-protected channels and guest access
-* The channel notice, pictures and emotes included: each at the size the channel gave it, never wider than the notice, and loaded at the size shown, so even a notice full of them stays light
+* User list, channel notice, password-protected channels and guest access
 * The channel's own style, read from its CSS as on the website and updated as soon as the channel changes it: staff and per-person name colours (in chat and the user list), name flair such as a 🎂 by someone's name on their birthday, chat text styles and glows, a black-and-white or tinted chat during events, falling snow, emote effects and emote limits, and messages the channel hides
 * The channel page uses CyTube's familiar Slate greys, toned down for comfortable viewing
 * Tap the channel name to refresh chat and playback
@@ -126,7 +125,7 @@ There's no Play Store or Amazon Appstore listing — this is a hobby project, di
 * **Your login.** Your password goes once, straight to your CyTube server, and is never stored. The app keeps only the session cookie it gets back: encrypted on the device if you stay logged in, otherwise in memory until the app closes. CyTube can't end a session from an app, so after you log out the server still accepts that cookie until it expires or you change your password.
 * **Compatibility View** gets the cookie too, and Android's WebView saves it unencrypted, as a browser does. If you didn't stay logged in, the app takes it back out on its next start; logging out removes it as well.
 * **The `ip-session` cookie** CyTube gives every visitor is kept, so a channel's wait for new visitors counts from your first visit rather than every reconnect. It holds your IP address and isn't tied to your account.
-* **Channels.** Their CSS is only read, and their scripts are never run. The app loads only what the channel's own page would: its stylesheets, its background picture (**Channel backgrounds** in Settings), the pictures its CSS puts by names and the pictures in its notice.
+* **Channels.** Their CSS is only read, and their scripts are never run. The app loads only what the channel's own page would: its stylesheets, its background picture (**Channel backgrounds** in Settings) and the pictures its CSS puts by names.
 * **YouTube.** The app's own player uses the anonymous visitor cookies YouTube hands out, as yt-dlp does, kept in memory only.
 * **Your home network is off limits.** Nothing a channel links to can make the app connect to your router, a NAS, other devices at home or the phone itself (a proxy you use still works), so a video hosted on your home network won't play.
 

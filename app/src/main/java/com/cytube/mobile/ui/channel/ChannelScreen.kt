@@ -2092,39 +2092,31 @@ private fun MotdSection(
             // all) parsed on the main thread, as the channel opens and again
             // with every change to its emotes, for a notice most people
             // leave closed.
-            // Its pictures too, as the website shows them (see noticePictures).
             val rendered = remember(html, emotes, linkColor) {
                 ChatHtml.render(
                     html, greentext = false, linkColor = linkColor,
-                    showImages = true, emotes = emotes, notice = true
+                    showImages = false, emotes = emotes, dropImages = true
                 )
             }
             Spacer(Modifier.height(6.dp))
             var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val pictures = noticePictures(
-                    rendered.imageUrls, rendered.pictureSizes,
-                    maxWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
-                )
-                Text(
-                    animatedChatText(rendered.text, rendered.textFx),
-                    style = MaterialTheme.typography.bodySmall,
-                    inlineContent = pictures,
-                    onTextLayout = { layout = it },
-                    modifier = Modifier
-                        .heightIn(max = 220.dp)
-                        .verticalScroll(rememberScrollState())
-                        .pointerInput(rendered.text) {
-                            detectTapGestures { pos ->
-                                val l = layout ?: return@detectTapGestures
-                                val offset = l.getOffsetForPosition(pos)
-                                ChatHtml.linkAt(rendered.text, offset)?.let { url ->
-                                    openInBrowser(context, url)
-                                }
+            Text(
+                animatedChatText(rendered.text, rendered.textFx),
+                style = MaterialTheme.typography.bodySmall,
+                onTextLayout = { layout = it },
+                modifier = Modifier
+                    .heightIn(max = 220.dp)
+                    .verticalScroll(rememberScrollState())
+                    .pointerInput(rendered.text) {
+                        detectTapGestures { pos ->
+                            val l = layout ?: return@detectTapGestures
+                            val offset = l.getOffsetForPosition(pos)
+                            ChatHtml.linkAt(rendered.text, offset)?.let { url ->
+                                openInBrowser(context, url)
                             }
                         }
-                )
-            }
+                    }
+            )
         }
     }
 }
