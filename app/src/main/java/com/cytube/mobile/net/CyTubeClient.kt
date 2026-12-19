@@ -253,7 +253,10 @@ class CyTubeClient(
             emit(CyTubeEvent.Kicked(KickReason.of(args.firstOrNull())))
         }
         obj(s, "errorMsg") { CyTubeEvent.ErrorMessage(it.optString("msg", "Unknown error")) }
-        obj(s, "validationError") { CyTubeEvent.ErrorMessage(it.optString("msg", "Validation error")) }
+        // Its reason in "message" (as the website reads it), "msg" in older ones.
+        obj(s, "validationError") {
+            CyTubeEvent.ErrorMessage(it.optString("message").ifBlank { it.optString("msg") }.ifBlank { "Validation error" })
+        }
         obj(s, "queueFail") {
             CyTubeEvent.QueueFailed(it.optString("msg", "Couldn't add that video"), it.optString("id").ifBlank { null })
         }
@@ -316,7 +319,9 @@ class CyTubeClient(
             if (name.isBlank() || meta == null) null
             else CyTubeEvent.UserAfkChanged(
                 name, muted = meta.optBoolean("muted", false) || meta.optBoolean("smuted", false),
-                afk = meta.optBoolean("afk", false)
+                afk = meta.optBoolean("afk", false),
+                aliases = ChannelUser.aliasesIn(meta),
+                ip = ChannelUser.ipIn(meta)
             )
         }
         obj(s, "setUserRank") {
@@ -361,6 +366,8 @@ class CyTubeClient(
         // A second listener on the same event: the stylesheet the channel
         // links as its External CSS, where its background may be.
         obj(s, "channelOpts") { CyTubeEvent.ExternalCss(it.optString("externalcss", "")) }
+        // And a third: all of them, for a moderator's channel options.
+        obj(s, "channelOpts") { CyTubeEvent.ChannelOptionsChanged(ChannelOptions.valuesFrom(it)) }
         obj(s, "voteskip") {
             CyTubeEvent.VoteskipCount(it.optInt("count", 0), it.optInt("need", 0))
         }
@@ -412,10 +419,12 @@ class CyTubeClient(
         socket?.emit("login", JSONObject().put("name", next))
     }
 
-    fun sendChat(message: String) {
+    /** A chat line; [modFlair]: our rank, to show our name in its colour
+     *  (see ModRequests.withModHat). */
+    fun sendChat(message: String, modFlair: Int? = null) {
         socket?.emit("chatMsg", JSONObject().apply {
             put("msg", message)
-            put("meta", JSONObject())
+            put("meta", JSONObject().apply { if (modFlair != null) put("modflair", modFlair) })
         })
     }
 
@@ -471,6 +480,7 @@ class CyTubeClient(
     fun setChannelRank(name: String, rank: Int) { socket?.emit("setChannelRank", ModRequests.setRank(name, rank)) }
     fun unban(id: Int, name: String) { socket?.emit("unban", ModRequests.unban(id, name)) }
     fun setMotd(motd: String) { socket?.emit("setMotd", ModRequests.setMotd(motd)) }
+    fun setOptions(change: JSONObject) { socket?.emit("setOptions", change) }
 
     /** Opens [poll]; [reply] hears what went wrong, or null once it's
      *  open. False, and nothing sent, without a connection to send it on. */

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
@@ -15,6 +16,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,22 +54,41 @@ internal fun PersonModButton(
     powers: ModPowers,
     myRank: Double,
     leader: String?,
-    onModerate: (PersonAction) -> Unit
+    onModerate: (PersonAction) -> Unit,
+    /** Asks first (a reason, a rank), in a window the user list keeps, so
+     *  it stays if they leave meanwhile (see PersonAskDialog). */
+    onAsk: (PersonAsk) -> Unit
 ) {
     val below = !isMe && ModPowers.outranks(myRank, user.rank)
     // A rank only for someone signed up (a guest has none to give).
     val canRank = powers.ranks && !isMe && user.rank >= Ranks.MEMBER && Ranks.canEdit(myRank, user.rank)
     if (!powers.leader && !(below && powers.people) && !canRank) return
     var open by remember { mutableStateOf(false) }
-    // The one asking for a reason first (kick, ban, IP ban), if any.
-    var asking by remember { mutableStateOf<ReasonFor?>(null) }
-    var ranking by remember { mutableStateOf(false) }
     val name = user.name
     Box {
         IconButton(onClick = { open = true }) {
             Icon(Icons.Default.Gavel, contentDescription = "Moderate $name", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            // Who they are, as the website tells moderators: their other
+            // names, and their address where the server sends it.
+            val aliases = user.aliases.filterNot { it.equals(name, ignoreCase = true) }.take(MAX_ALIASES)
+            if (aliases.isNotEmpty() || user.ip != null) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    if (aliases.isNotEmpty()) {
+                        Text(
+                            "Also known as " + aliases.joinToString(", "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    user.ip?.let {
+                        Text("Address $it", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                HorizontalDivider()
+            }
             if (powers.leader) {
                 val leads = leader.equals(name, ignoreCase = true)
                 DropdownMenuItem(
@@ -76,7 +97,7 @@ internal fun PersonModButton(
                 )
             }
             if (below && powers.kick) {
-                DropdownMenuItem(text = { Text("Kick…") }, onClick = { open = false; asking = ReasonFor.KICK })
+                DropdownMenuItem(text = { Text("Kick…") }, onClick = { open = false; onAsk(PersonAsk.Reason(name, ReasonFor.KICK)) })
             }
             if (below && powers.mute) {
                 if (user.muted) {
@@ -90,47 +111,64 @@ internal fun PersonModButton(
                 }
             }
             if (below && powers.ban) {
-                DropdownMenuItem(text = { Text("Ban…") }, onClick = { open = false; asking = ReasonFor.BAN })
-                DropdownMenuItem(text = { Text("IP ban…") }, onClick = { open = false; asking = ReasonFor.IP_BAN })
+                DropdownMenuItem(text = { Text("Ban…") }, onClick = { open = false; onAsk(PersonAsk.Reason(name, ReasonFor.BAN)) })
+                DropdownMenuItem(text = { Text("IP ban…") }, onClick = { open = false; onAsk(PersonAsk.Reason(name, ReasonFor.IP_BAN)) })
             }
             if (canRank) {
-                DropdownMenuItem(text = { Text("Rank…") }, onClick = { open = false; ranking = true })
+                DropdownMenuItem(text = { Text("Rank…") }, onClick = { open = false; onAsk(PersonAsk.Rank(name, user.rank)) })
             }
         }
     }
-    if (ranking) {
-        RankPickerDialog(
-            name, user.rank, myRank,
-            onPick = { rank -> ranking = false; onModerate(PersonAction.SetRank(name, rank)) },
-            onDismiss = { ranking = false }
+}
+
+/** What a moderator is being asked before acting on someone. */
+internal sealed interface PersonAsk {
+    val name: String
+
+    data class Reason(override val name: String, val kind: ReasonFor) : PersonAsk
+    data class Rank(override val name: String, val rank: Double) : PersonAsk
+}
+
+/** The window for [ask]: a reason before a kick or ban, or a rank. */
+@Composable
+internal fun PersonAskDialog(
+    ask: PersonAsk,
+    myRank: Double,
+    onModerate: (PersonAction) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val name = ask.name
+    when (ask) {
+        is PersonAsk.Rank -> RankPickerDialog(
+            name, ask.rank, myRank,
+            onPick = { rank -> onDismiss(); onModerate(PersonAction.SetRank(name, rank)) },
+            onDismiss = onDismiss
         )
-    }
-    asking?.let { kind ->
-        ReasonDialog(
-            title = when (kind) {
+        is PersonAsk.Reason -> ReasonDialog(
+            title = when (ask.kind) {
                 ReasonFor.KICK -> "Kick $name?"
                 ReasonFor.BAN -> "Ban $name?"
                 ReasonFor.IP_BAN -> "IP ban $name?"
             },
-            text = when (kind) {
+            text = when (ask.kind) {
                 ReasonFor.KICK -> "They can come straight back."
                 ReasonFor.BAN -> "Their name can't join this channel until they're unbanned."
                 ReasonFor.IP_BAN -> "No one on their network can join this channel until they're unbanned."
             },
-            confirm = if (kind == ReasonFor.KICK) "Kick" else "Ban",
+            confirm = if (ask.kind == ReasonFor.KICK) "Kick" else "Ban",
             onConfirm = { reason ->
-                asking = null
+                onDismiss()
                 onModerate(
-                    if (kind == ReasonFor.KICK) PersonAction.Kick(name, reason)
-                    else PersonAction.Ban(name, reason, byIp = kind == ReasonFor.IP_BAN)
+                    if (ask.kind == ReasonFor.KICK) PersonAction.Kick(name, reason)
+                    else PersonAction.Ban(name, reason, byIp = ask.kind == ReasonFor.IP_BAN)
                 )
             },
-            onDismiss = { asking = null }
+            onDismiss = onDismiss
         )
     }
 }
 
-private enum class ReasonFor { KICK, BAN, IP_BAN }
+internal enum class ReasonFor { KICK, BAN, IP_BAN }
 
 /** Asks for an optional reason, as the website does before a kick or ban. */
 @Composable
@@ -359,6 +397,9 @@ private fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Uni
         Text(label, style = MaterialTheme.typography.bodyMedium)
     }
 }
+
+/** Other names shown for someone, at most. */
+private const val MAX_ALIASES = 10
 
 /** As long as the website lets a kick or ban reason be (its chat line). */
 private const val MAX_REASON = 200

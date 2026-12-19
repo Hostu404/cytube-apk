@@ -126,12 +126,19 @@ class ChannelStyle(
          * can't swallow the next. [base] is the channel page's address.
          */
         fun parsePage(sheets: List<Pair<String, String?>>, base: String?): ChannelStyle {
-            val text = StringBuilder()
-            for ((css, sheetBase) in sheets) {
-                if (text.length >= MAX_PAGE_CSS_CHARS) break
-                text.append(absoluteUrls(closedOff(stripComments(css.take(MAX_CSS_CHARS))), sheetBase)).append('\n')
+            // Over the budget, the earliest sheets are left out, never the
+            // latest: they win the cascade (the channel's own CSS, after its
+            // linked ones, most of all). Whole sheets, so none is cut short.
+            val kept = ArrayList<String>()
+            var total = 0
+            for ((css, sheetBase) in sheets.asReversed()) {
+                val text = absoluteUrls(closedOff(stripComments(css.take(MAX_CSS_CHARS))), sheetBase)
+                if (kept.isNotEmpty() && total + text.length + 1 > MAX_PAGE_CSS_CHARS) break
+                kept += text
+                total += text.length + 1
             }
-            return runCatching { CssReader(text.take(MAX_PAGE_CSS_CHARS).toString(), base).read() }.getOrDefault(EMPTY)
+            val text = kept.asReversed().joinToString("\n")
+            return runCatching { CssReader(text.take(MAX_PAGE_CSS_CHARS), base).read() }.getOrDefault(EMPTY)
         }
 
         /** [base] is the address relative ones in it are relative to: the

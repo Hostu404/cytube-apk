@@ -329,7 +329,11 @@ data class ChannelUser(
     val rank: Double,
     val afk: Boolean,
     /** Muted, or shadow muted (which only moderators are told). */
-    val muted: Boolean = false
+    val muted: Boolean = false,
+    /** Their other names (from the same address), as moderators are told. */
+    val aliases: List<String> = emptyList(),
+    /** Their address, for those the server tells it to. */
+    val ip: String? = null
 ) {
     companion object {
         fun from(o: JSONObject): ChannelUser {
@@ -338,9 +342,20 @@ data class ChannelUser(
                 name = o.optString("name", ""),
                 rank = o.optDouble("rank", 0.0),
                 afk = meta.optBoolean("afk", false),
-                muted = meta.optBoolean("muted", false) || meta.optBoolean("smuted", false)
+                muted = meta.optBoolean("muted", false) || meta.optBoolean("smuted", false),
+                aliases = aliasesIn(meta).orEmpty(),
+                ip = ipIn(meta)
             )
         }
+
+        /** A user's meta's aliases; null if it doesn't say. */
+        fun aliasesIn(meta: JSONObject): List<String>? = meta.optJSONArray("aliases")?.let { a ->
+            (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }
+        }
+
+        /** A user's meta's address; null if it doesn't say. */
+        fun ipIn(meta: JSONObject): String? =
+            if (meta.isNull("ip")) null else meta.optString("ip").takeIf { it.isNotBlank() }
 
         fun listFrom(a: JSONArray): List<ChannelUser> =
             (0 until a.length()).mapNotNull { i ->

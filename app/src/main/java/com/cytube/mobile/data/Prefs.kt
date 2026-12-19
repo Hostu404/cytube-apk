@@ -73,6 +73,13 @@ data class Settings(
     /** A channel's own background picture behind the top of its screen
      *  (see ChannelBackdrop). Phone only; on by default. */
     val channelBackgrounds: Boolean = true,
+    /** A moderator's own messages show their name in their rank's colour
+     *  (the website's "mod hat"). Off by default, as there. Switched in the
+     *  channel's Moderation menu, not on the Settings screen. */
+    val modHat: Boolean = false,
+    /** A moderator sees shadow-muted people's messages, struck through. Off
+     *  by default, as on the website; switched where [modHat] is. */
+    val showShadowChat: Boolean = false,
     /** The Niconico overlay flies only each message's emotes (messages
      *  without any don't fly). Off by default. */
     val nicoEmotesOnly: Boolean = false,
@@ -213,6 +220,8 @@ class SettingsStore(private val context: Context) {
             youTubeNative = p[YOUTUBE_NATIVE] ?: true,
             groupChat = p[GROUP_CHAT] ?: false,
             channelBackgrounds = p[CHANNEL_BACKGROUNDS] ?: true,
+            modHat = p[MOD_HAT] ?: false,
+            showShadowChat = p[SHOW_SHADOW_CHAT] ?: false,
             nicoEmotesOnly = p[NICO_EMOTES_ONLY] ?: false,
             nicoTextOnly = nicoTextOnlyOf(p[NICO_TEXT_ONLY], p[NICO_EMOTES_ONLY]),
             nicoEmoteOpacity = nicoEmoteOpacityOf(p[NICO_EMOTE_OPACITY]),
@@ -240,6 +249,8 @@ class SettingsStore(private val context: Context) {
     suspend fun setYouTubeNative(v: Boolean) = save { it[YOUTUBE_NATIVE] = v }
     suspend fun setGroupChat(v: Boolean) = save { it[GROUP_CHAT] = v }
     suspend fun setChannelBackgrounds(v: Boolean) = save { it[CHANNEL_BACKGROUNDS] = v }
+    suspend fun setModHat(v: Boolean) = save { it[MOD_HAT] = v }
+    suspend fun setShowShadowChat(v: Boolean) = save { it[SHOW_SHADOW_CHAT] = v }
     // Emotes only and text only can't both be on: turning one on turns the
     // other off, as in CyTube Plus.
     suspend fun setNicoEmotesOnly(v: Boolean) = save {
@@ -345,6 +356,8 @@ class SettingsStore(private val context: Context) {
         val YOUTUBE_NATIVE = booleanPreferencesKey("youtube_native")
         val GROUP_CHAT = booleanPreferencesKey("group_chat")
         val CHANNEL_BACKGROUNDS = booleanPreferencesKey("channel_backgrounds")
+        val MOD_HAT = booleanPreferencesKey("mod_hat")
+        val SHOW_SHADOW_CHAT = booleanPreferencesKey("show_shadow_chat")
         val NICO_EMOTES_ONLY = booleanPreferencesKey("nico_emotes_only")
         val NICO_TEXT_ONLY = booleanPreferencesKey("nico_text_only")
         val NICO_EMOTE_OPACITY = floatPreferencesKey("nico_emote_opacity")

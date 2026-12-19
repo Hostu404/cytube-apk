@@ -66,7 +66,7 @@ class ModToolsTest {
 
     @Test fun toolsShowAsTheChannelsPermissionsAllow() {
         val mod = ModPowers.of(perms, 2.0, playlistOpen = false)
-        assertEquals(ModPowers(true, true, true, true, true, true, true, true, true, true, true), mod)
+        assertEquals(ModPowers(true, true, true, true, true, true, true, true, true, true, true, options = true), mod)
         val half = ModPowers.of(perms, 1.5, playlistOpen = false)
         assertTrue(half.kick && half.mute && half.move && half.polls)
         assertFalse(half.ban || half.leader || half.clearChat || half.setTemp || half.shuffle || half.lockPlaylist)
@@ -133,5 +133,38 @@ class ModToolsTest {
             """[{"id":7,"ip":"*","name":"bob","reason":"spam","bannedby":"ann"},{"name":"noid"}]"""
         ))
         assertEquals(listOf(BanEntry(7, "bob", "*", "spam", "ann")), bans)
+    }
+
+    @Test fun aModeratorsNameColourGoesAsTheWebsiteSendsIt() {
+        assertEquals("hi" to null, ModRequests.withModHat("hi", 1.0, modHat = true))
+        assertEquals("hi" to null, ModRequests.withModHat("hi", 2.0, modHat = false))
+        assertEquals("hi" to 2, ModRequests.withModHat("hi", 2.0, modHat = true))
+        // "/m " for one message, hat or not.
+        assertEquals("hi" to 3, ModRequests.withModHat("/m hi", 3.0, modHat = false))
+        assertEquals("/m hi" to null, ModRequests.withModHat("/m hi", 0.0, modHat = true))
+    }
+
+    @Test fun optionsShowForModeratorsAndTheAdminOnesForAdmins() {
+        val perms = Permissions(JSONObject("{}"))
+        assertTrue(ModPowers.of(perms, 2.0, playlistOpen = false).let { it.options && !it.adminOptions })
+        assertTrue(ModPowers.of(perms, 3.0, playlistOpen = false).let { it.options && it.adminOptions })
+        assertFalse(ModPowers.of(perms, 1.0, playlistOpen = false).options)
+    }
+
+    @Test fun aliasesAndAddressAreRead() {
+        val user = ChannelUser.from(JSONObject("""{"name":"bob","rank":1,"meta":{"aliases":["bob","bobby"],"ip":"1.2.x.x"}}"""))
+        assertEquals(listOf("bob", "bobby"), user.aliases)
+        assertEquals("1.2.x.x", user.ip)
+        val plain = ChannelUser.from(JSONObject("""{"name":"bob","rank":1,"meta":{}}"""))
+        assertEquals(emptyList<String>(), plain.aliases)
+        assertNull(plain.ip)
+    }
+
+    @Test fun anIpBanReasonIsNeverReadAsARange() {
+        // The server reads a first word "range" or "wrange" as a range ban.
+        assertEquals("/ipban troll \"range of alts\"", ModRequests.ipBan("troll", "range of alts"))
+        assertEquals("/ipban troll \"wrange\"", ModRequests.ipBan("troll", "wrange"))
+        assertEquals("/ipban troll ranged spam", ModRequests.ipBan("troll", "ranged spam"))
+        assertEquals("/ipban troll ", ModRequests.ipBan("troll", ""))
     }
 }

@@ -237,4 +237,13 @@ class ChannelPageStyleTest {
         assertEquals(60f, ChannelStyle.parse("img.channel-emote {max-height: 60px} .channel-emote {max-height: 30px}").effects.baseEmotePx)
         assertEquals(30f, ChannelStyle.parse("img.channel-emote {max-height: 60px} .channel-emote {max-height: 30px !important}").effects.baseEmotePx)
     }
+
+    @Test fun theChannelsOwnCssIsKeptWhenItsLinkedSheetsAreHuge() {
+        // Six linked sheets as big as one may be: over the page's budget.
+        val filler = ".f{content:\"" + "x".repeat(9_000) + "\"}\n"
+        val linked = (1..6).map { n -> filler.repeat(25) to "https://x.test/$n.css" }
+        val own = ".userlist_owner{color:#00ff00 !important}" to null
+        val style = ChannelStyle.parsePage(linked + own, "https://cytu.be/r/test")
+        assertEquals(0xFF00FF00.toInt(), style.nameColors.owner)
+    }
 }

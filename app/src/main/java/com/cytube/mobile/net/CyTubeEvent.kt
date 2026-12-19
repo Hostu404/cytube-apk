@@ -72,7 +72,17 @@ sealed interface CyTubeEvent {
      *  server counts them; 0 when there are none. */
     data class DrinkCount(val count: Int) : CyTubeEvent
     /** setUserMeta carries only a user's status flags — never their rank. */
-    data class UserAfkChanged(val name: String, val muted: Boolean, val afk: Boolean) : CyTubeEvent
+    /** Someone's meta: away, muted, and (for moderators) their other names
+     *  and address, null where it doesn't say. */
+    data class UserAfkChanged(
+        val name: String,
+        val muted: Boolean,
+        val afk: Boolean,
+        val aliases: List<String>? = null,
+        val ip: String? = null
+    ) : CyTubeEvent
+    /** The channel's options, as its settings show them (see ChannelOptions). */
+    data class ChannelOptionsChanged(val values: Map<String, String>) : CyTubeEvent
     data class UserRankChanged(val name: String, val rank: Double) : CyTubeEvent
     data class LeaderChanged(val name: String?) : CyTubeEvent
 

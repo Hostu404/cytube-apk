@@ -246,6 +246,12 @@ data class ChannelUiState(
     val groupChat: Boolean = false,
     /** See Settings.channelBackgrounds. */
     val channelBackgrounds: Boolean = true,
+    /** See Settings.modHat and Settings.showShadowChat. */
+    val modHat: Boolean = false,
+    val showShadowChat: Boolean = false,
+    /** The channel's options, as its settings show them (see ChannelOptions);
+     *  null until the server has sent them. */
+    val channelOptions: Map<String, String>? = null,
     /** See Settings.nicoEmotesOnly. */
     val nicoEmotesOnly: Boolean = false,
     /** See Settings.nicoTextOnly. */
@@ -350,7 +356,8 @@ data class ChannelUiState(
     val canJump: Boolean = false,
     val canDelete: Boolean = false,
     /** What we may do here as a moderator, as the channel's permissions
-     *  allow our rank (see ModPowers); the tools for the rest aren't shown. */
+     *  allow our rank (see ModPowers); the tools for the rest aren't shown.
+     *  See [liveMod] for what to offer. */
     val mod: ModPowers = ModPowers.NONE,
     /** Only those the channel allows may add to the playlist. */
     val playlistLocked: Boolean = true,
@@ -390,6 +397,10 @@ data class ChannelUiState(
      *  of sending it into the void, as the website's does (see onChatCooldown). */
     val chatCoolingDown: Boolean = false
 ) {
+    /** [mod] while connected: nothing can be sent otherwise (Compatibility
+     *  View, or reconnecting), so no tool is offered that would do nothing. */
+    val liveMod: ModPowers get() = if (connection == ConnectionState.CONNECTED) mod else ModPowers.NONE
+
     val isLeader: Boolean get() = leader != null && leader == localUser
 }
 
@@ -783,6 +794,8 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                 pipEnabled = settings.pipEnabled,
                 groupChat = settings.groupChat,
                 channelBackgrounds = settings.channelBackgrounds,
+                modHat = settings.modHat,
+                showShadowChat = settings.showShadowChat,
                 nicoEmotesOnly = settings.nicoEmotesOnly,
                 nicoTextOnly = settings.nicoTextOnly,
                 nicoEmoteOpacity = settings.nicoEmoteOpacity,
@@ -834,6 +847,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                         if (it.showEmotes == s.showEmotes && it.pipEnabled == s.pipEnabled &&
                             it.groupChat == s.groupChat &&
                             it.channelBackgrounds == s.channelBackgrounds &&
+                            it.modHat == s.modHat && it.showShadowChat == s.showShadowChat &&
                             it.nicoEmotesOnly == s.nicoEmotesOnly &&
                             it.nicoTextOnly == s.nicoTextOnly &&
                             it.nicoEmoteOpacity == s.nicoEmoteOpacity &&
@@ -851,6 +865,8 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                             pipEnabled = it.pipEnabled,
                             groupChat = it.groupChat,
                             channelBackgrounds = it.channelBackgrounds,
+                            modHat = it.modHat,
+                            showShadowChat = it.showShadowChat,
                             nicoEmotesOnly = it.nicoEmotesOnly,
                             nicoTextOnly = it.nicoTextOnly,
                             nicoEmoteOpacity = it.nicoEmoteOpacity,
@@ -1258,6 +1274,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                         .toPersistentList())
                 }
                 is CyTubeEvent.RankChangeFailed -> showTransientStatus(event.message)
+                is CyTubeEvent.ChannelOptionsChanged -> update { it.copy(channelOptions = event.values) }
                 is CyTubeEvent.BanList -> update {
                     it.copy(banList = event.entries.sortedBy { e -> e.name.lowercase() }.toPersistentList())
                 }
@@ -1298,7 +1315,13 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                 is CyTubeEvent.UserAfkChanged -> update { s ->
                     val idx = s.users.indexOfFirst { it.name == event.name }
                     if (idx < 0) s
-                    else s.copy(users = s.users.replacingAt(idx, s.users[idx].copy(afk = event.afk, muted = event.muted)))
+                    else {
+                        val user = s.users[idx]
+                        s.copy(users = s.users.replacingAt(idx, user.copy(
+                            afk = event.afk, muted = event.muted,
+                            aliases = event.aliases ?: user.aliases, ip = event.ip ?: user.ip
+                        )))
+                    }
                 }
                 is CyTubeEvent.UserRankChanged -> update { s ->
                     val idx = s.users.indexOfFirst { it.name == event.name }
@@ -2474,7 +2497,14 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         // too so nothing longer is ever sent for the server to cut.
         val line = ChatDraft.clip(text.trim())
         if (target != null) client.sendPm(target, line)
-        else client.sendChat(line)
+        else {
+            // A moderator's name in their rank's colour, if they wear the mod
+            // hat (or start with "/m "), as the website sends it.
+            val (message, flair) = ModRequests.withModHat(line, sent.localRank, sent.modHat)
+            // Just "/m ": nothing to send.
+            if (message.isBlank()) return
+            client.sendChat(message, flair)
+        }
         // Kept for the chat box's ↑ (see SentChat), and its emotes for the
         // top of the emote sheet (see RecentEmotes), that one between visits.
         val used = RecentEmotes.usedIn(line, sent.emotes)
@@ -2631,6 +2661,30 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
     fun unban(ban: BanEntry) = client.unban(ban.id, ban.name)
 
     fun setMotd(motd: String) = client.setMotd(motd)
+
+    fun setModHat(on: Boolean) {
+        viewModelScope.launch { settingsStore.setModHat(on) }
+    }
+
+    fun setShowShadowChat(on: Boolean) {
+        viewModelScope.launch { settingsStore.setShowShadowChat(on) }
+    }
+
+    /** Sends the channel options [edited] (only those changed), each as
+     *  the website sends it (see ChannelOptions.changes); what's wrong with
+     *  them, or null once they're sent. The server's answer is the options
+     *  it sends back (or its reason for not taking one, as a status line). */
+    fun saveChannelOptions(edited: Map<String, String>): String? {
+        val before = _state.value.channelOptions ?: return "The channel's options haven't come yet."
+        val changes = try {
+            // The rest as they are: the antiflood numbers go as a pair.
+            ChannelOptions.changes(before, before + edited)
+        } catch (e: IllegalArgumentException) {
+            return e.message
+        }
+        changes.forEach(client::setOptions)
+        return null
+    }
 
     fun editPlaylist(action: PlaylistAction) = when (action) {
         is PlaylistAction.Move -> client.moveItem(action.uid, action.afterUid)
@@ -3109,13 +3163,17 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                         // replayed old messages as new: duplicated in the
                         // panel and flown across the video again. Deduped on
                         // fields CyTube preserves verbatim on replay.
+                        // Shadow-muted messages are only meant for moderators; the
+                        // server already filters delivery, but drop them defensively.
+                        // And for them only if they've asked to see them (the
+                        // website's "show shadow chat"), marked (see ChatRow).
+                        // Before the dedupe below, so one hidden now isn't taken
+                        // as seen: it shows if it's replayed once they're shown.
+                        if (m.shadow && (s.localRank < 2 || !s.showShadowChat)) continue
                         if (!seenChatFingerprints.add(m.fingerprint())) continue
                         if (seenChatFingerprints.size > MAX_CHAT_MESSAGES) {
                             seenChatFingerprints.remove(seenChatFingerprints.first())
                         }
-                        // Shadow-muted messages are only meant for moderators; the
-                        // server already filters delivery, but drop them defensively.
-                        if (m.shadow && s.localRank < 2) continue
                         // Someone ignored: their messages and PMs never show
                         // (and so never fly or highlight). Checked after the
                         // dedupe above, so a reconnect's replay of their old

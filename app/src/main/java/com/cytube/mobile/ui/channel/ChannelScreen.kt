@@ -71,6 +71,7 @@ import androidx.compose.material.icons.outlined.StarBorder
 import com.cytube.mobile.net.ChannelUser
 import com.cytube.mobile.net.ChatMessage
 import com.cytube.mobile.net.EmoteSet
+import com.cytube.mobile.net.Ranks
 import com.cytube.mobile.net.MediaFrame
 import com.cytube.mobile.net.NameColors
 import com.cytube.mobile.net.NameFlairs
@@ -1386,7 +1387,8 @@ fun ChannelScreen(
                     barInsets = barInsets,
                     userCount = state.userCount,
                     playlistCount = state.playlist.size,
-                    pollOpen = state.poll != null,
+                    // Or for a moderator, to open one.
+                    pollOpen = state.poll != null || state.liveMod.polls,
                     pollClosed = state.poll?.closed == true,
                     onOpen = { openPanel = it }
                 )
@@ -1636,7 +1638,7 @@ fun ChannelScreen(
                     queueStatus = state.queueStatus,
                     onAddLink = onQueueLink,
                     // As a moderator, as the channel's permissions allow.
-                    mod = state.mod,
+                    mod = state.liveMod,
                     locked = state.playlistLocked,
                     onEdit = vm::editPlaylist,
                     modifier = Modifier.fillMaxHeight(0.8f)
@@ -1653,7 +1655,7 @@ fun ChannelScreen(
                     // Works signed in or not: it's only on this device.
                     ignored = state.ignored,
                     onToggleIgnore = onToggleIgnore,
-                    mod = state.mod,
+                    mod = state.liveMod,
                     myRank = state.localRank,
                     leader = state.leader,
                     onModerate = vm::moderate,
@@ -1667,7 +1669,7 @@ fun ChannelScreen(
                     onDismiss = { vm.dismissPoll(); openPanel = null },
                     emotes = state.emotes,
                     showEmotes = state.showEmotes,
-                    canControl = state.mod.polls,
+                    canControl = state.liveMod.polls,
                     onEndPoll = vm::closePoll,
                     onOpenPoll = vm::openPoll,
                     modifier = Modifier.fillMaxHeight(0.8f)
@@ -1696,14 +1698,22 @@ fun ChannelScreen(
                 fadeFromTouch = false
                 peeking = false
             },
-            onClearChat = if (state.mod.clearChat) vm::clearChat else null,
-            onEditNotice = if (state.mod.motd) {
+            // A moderator's own switches: moderators and up.
+            modHat = state.modHat.takeIf { state.localRank >= Ranks.MODERATOR },
+            onModHat = vm::setModHat,
+            shadowChat = state.showShadowChat.takeIf { state.localRank >= Ranks.MODERATOR },
+            onShadowChat = vm::setShowShadowChat,
+            onChannelOptions = if (state.liveMod.options) {
+                { showModeSheet = false; modDialog = ModDialog.OPTIONS }
+            } else null,
+            onClearChat = if (state.liveMod.clearChat) vm::clearChat else null,
+            onEditNotice = if (state.liveMod.motd) {
                 { showModeSheet = false; modDialog = ModDialog.NOTICE }
             } else null,
-            onRanks = if (state.mod.ranks) {
+            onRanks = if (state.liveMod.ranks) {
                 { showModeSheet = false; vm.requestChannelRanks(); modDialog = ModDialog.RANKS }
             } else null,
-            onBanList = if (state.mod.ban) {
+            onBanList = if (state.liveMod.ban) {
                 { showModeSheet = false; vm.requestBanList(); modDialog = ModDialog.BANS }
             } else null,
             onSelect = { vm.setMode(it); showModeSheet = false },
@@ -1711,6 +1721,10 @@ fun ChannelScreen(
         )
     }
     when (modDialog) {
+        ModDialog.OPTIONS -> ChannelOptionsDialog(
+            state.channelOptions, state.liveMod.adminOptions,
+            onSave = vm::saveChannelOptions, onDismiss = { modDialog = null }
+        )
         ModDialog.NOTICE -> EditNoticeDialog(
             state.motd, onSave = { vm.setMotd(it); modDialog = null }, onDismiss = { modDialog = null }
         )
@@ -2375,7 +2389,8 @@ private fun PanelBar(
                 }
                 // Only shown while there's a poll — running, or just closed
                 // with its final results (until the next one or it's
-                // dismissed); the same grey as the other two.
+                // dismissed) — or to a moderator, who can open one; the
+                // same grey as the other two.
                 if (pollOpen) {
                     PanelBarButton(
                         if (pollClosed) "Poll results" else "Poll",
@@ -2466,6 +2481,11 @@ private fun ChannelOptionsSheet(
     onToggleLightsDown: () -> Unit,
     /** The moderation tools (see ModerationSection); each null where we
      *  may not use it. */
+    modHat: Boolean?,
+    onModHat: (Boolean) -> Unit,
+    shadowChat: Boolean?,
+    onShadowChat: (Boolean) -> Unit,
+    onChannelOptions: (() -> Unit)?,
     onClearChat: (() -> Unit)?,
     onEditNotice: (() -> Unit)?,
     onRanks: (() -> Unit)?,
@@ -2495,7 +2515,7 @@ private fun ChannelOptionsSheet(
                     onToggle = onToggleLightsDown
                 )
             }
-            ModerationSection(onEditNotice, onRanks, onBanList, onClearChat)
+            ModerationSection(modHat, onModHat, shadowChat, onShadowChat, onChannelOptions, onEditNotice, onRanks, onBanList, onClearChat)
             Spacer(Modifier.height(12.dp))
             Text("Compatibility", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(4.dp))
@@ -2529,7 +2549,7 @@ private fun ChannelOptionsSheet(
 
 /** A switch in ChannelOptionsSheet: the whole row is the one switch. */
 @Composable
-private fun OptionSwitch(icon: ImageVector, label: String, checked: Boolean, onToggle: () -> Unit) {
+internal fun OptionSwitch(icon: ImageVector, label: String, checked: Boolean, onToggle: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()

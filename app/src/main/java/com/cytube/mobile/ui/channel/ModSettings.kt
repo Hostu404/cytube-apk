@@ -1,5 +1,12 @@
 package com.cytube.mobile.ui.channel
 
+import com.cytube.mobile.net.ChannelOptions
+import androidx.compose.ui.semantics.Role
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +23,10 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -40,29 +51,44 @@ import com.cytube.mobile.net.RankEntry
 import com.cytube.mobile.net.Ranks
 
 /** Which of the channel's settings a moderator has open (see ModerationSection). */
-internal enum class ModDialog { NOTICE, RANKS, BANS }
+internal enum class ModDialog { OPTIONS, NOTICE, RANKS, BANS }
 
 /**
  * The channel options sheet's moderation tools, each only where we may use
- * it (null otherwise): the notice, the Moderators list, the ban list, and
- * clearing everyone's chat (asked first). Nothing when there are none.
+ * it (null otherwise), laid out as the sheet's own rows: the channel's
+ * options, its notice, its Moderators list and ban list (each opening its
+ * own window), and clearing everyone's chat (asked first). Nothing when
+ * there are none.
  */
 @Composable
 internal fun ModerationSection(
+    /** A moderator's own switches (Settings.modHat, Settings.showShadowChat);
+     *  null for anyone else. */
+    modHat: Boolean?,
+    onModHat: (Boolean) -> Unit,
+    shadowChat: Boolean?,
+    onShadowChat: (Boolean) -> Unit,
+    onChannelOptions: (() -> Unit)?,
     onEditNotice: (() -> Unit)?,
     onRanks: (() -> Unit)?,
     onBanList: (() -> Unit)?,
     onClearChat: (() -> Unit)?
 ) {
-    if (onEditNotice == null && onRanks == null && onBanList == null && onClearChat == null) return
+    if (modHat == null && shadowChat == null &&
+        listOf(onChannelOptions, onEditNotice, onRanks, onBanList, onClearChat).all { it == null }
+    ) return
     var confirmingClear by remember { mutableStateOf(false) }
-    Spacer(Modifier.height(8.dp))
+    Spacer(Modifier.height(12.dp))
     Text("Moderation", style = MaterialTheme.typography.titleLarge)
-    onEditNotice?.let { ToolButton(Icons.Default.Edit, "Edit the notice", it) }
-    onRanks?.let { ToolButton(Icons.Default.Shield, "Moderators", it) }
-    onBanList?.let { ToolButton(Icons.Default.Block, "Ban list", it) }
+    Spacer(Modifier.height(4.dp))
+    modHat?.let { on -> OptionSwitch(Icons.Default.Palette, "Name colour on my messages", on) { onModHat(!on) } }
+    shadowChat?.let { on -> OptionSwitch(Icons.Default.Visibility, "See shadow-muted chat", on) { onShadowChat(!on) } }
+    onChannelOptions?.let { OptionRow(Icons.Default.Tune, "Channel options", onClick = it) }
+    onEditNotice?.let { OptionRow(Icons.Default.Edit, "Notice", onClick = it) }
+    onRanks?.let { OptionRow(Icons.Default.Shield, "Moderators", onClick = it) }
+    onBanList?.let { OptionRow(Icons.Default.Block, "Ban list", onClick = it) }
     if (onClearChat != null) {
-        ToolButton(Icons.Default.DeleteSweep, "Clear chat for everyone") { confirmingClear = true }
+        OptionRow(Icons.Default.DeleteSweep, "Clear chat for everyone", opens = false) { confirmingClear = true }
         if (confirmingClear) {
             ConfirmDialog(
                 "Clear the chat?", "Everyone's chat is emptied.", "Clear",
@@ -73,13 +99,105 @@ internal fun ModerationSection(
     }
 }
 
+/** One of the sheet's rows, as its switches are laid out (icon, words), that
+ *  does something when tapped: with a › when it [opens] a window of its own. */
 @Composable
-private fun ToolButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick) {
+private fun OptionRow(icon: ImageVector, label: String, opens: Boolean = true, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Icon(icon, contentDescription = null)
-        Spacer(Modifier.width(8.dp))
-        Text(label)
+        Spacer(Modifier.width(16.dp))
+        Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        if (opens) {
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
+}
+
+/**
+ * The website's channel options (see ChannelOptions): its general ones,
+ * and for an admin its admin ones too, each as the website words it.
+ * [current] is null until the server has sent them. Only what's changed
+ * is sent; [onSave] says what's wrong with it, or null once it's sent.
+ */
+@Composable
+internal fun ChannelOptionsDialog(
+    current: Map<String, String>?,
+    admin: Boolean,
+    onSave: (Map<String, String>) -> String?,
+    onDismiss: () -> Unit
+) {
+    // What's been changed here, over the channel's own (which can change
+    // while this is open, and isn't sent back unchanged).
+    val edits = remember { mutableStateMapOf<String, String>() }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Channel options") },
+        text = {
+            if (current == null) {
+                Text("Loading…")
+            } else {
+                Column(
+                    Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    for (adminGroup in listOf(false, true)) {
+                        if (adminGroup && !admin) continue
+                        Text(
+                            if (adminGroup) "Admin" else "General",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        for (field in ChannelOptions.FIELDS.filter { it.adminOnly == adminGroup }) {
+                            val value = edits[field.key] ?: current[field.key].orEmpty()
+                            if (field.kind == ChannelOptions.Kind.SWITCH) {
+                                val on = value == "true"
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .toggleable(value = on, role = Role.Switch) { edits[field.key] = it.toString() },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(field.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                    Switch(checked = on, onCheckedChange = null)
+                                }
+                            } else {
+                                OutlinedTextField(
+                                    value = value,
+                                    onValueChange = { edits[field.key] = it.take(MAX_OPTION_CHARS); error = null },
+                                    label = { Text(field.label) },
+                                    placeholder = if (field.hint.isEmpty()) null else { { Text(field.hint) } },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = current != null && edits.any { (key, value) -> current[key] != value },
+                onClick = {
+                    val problem = onSave(edits.toMap())
+                    if (problem == null) onDismiss() else error = problem
+                }
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 /** The website's notice editor: the notice's HTML, as the channel has it,
@@ -263,6 +381,9 @@ private fun isNameChar(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9
 
 /** CyTube's longest name. */
 private const val MAX_NAME = 20
+
+/** A long option's worth (a page title, a link). */
+private const val MAX_OPTION_CHARS = 2_000
 
 /** A long notice's worth, well past what channels write. */
 private const val MAX_NOTICE_CHARS = 20_000

@@ -2144,6 +2144,15 @@ private fun ChatRow(
                 flair?.messageLook?.let { base.merge(ChatHtml.styleOf(it)) } ?: base
             }.let { base ->
                 ChatHtml.kindLookOf(emotes.effects, msg.addClass)?.let { base.merge(ChatHtml.styleOf(it)) } ?: base
+            }.let { base ->
+                // A shadow-muted person's, which only moderators see: struck
+                // through and grey, as the website shows its shadow chat.
+                if (msg.shadow) {
+                    base.copy(
+                        textDecoration = TextDecoration.LineThrough,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    )
+                } else base
             },
             onTextLayout = { layout = it },
             modifier = Modifier
@@ -2728,6 +2737,12 @@ fun UsersPanel(
     leader: String? = null,
     onModerate: ((PersonAction) -> Unit)? = null
 ) {
+    // Asked here, not in a row: a row goes when its person leaves, and the
+    // window with it (see PersonAskDialog).
+    var ask by remember { mutableStateOf<PersonAsk?>(null) }
+    if (onModerate != null) {
+        ask?.let { PersonAskDialog(it, myRank, onModerate, onDismiss = { ask = null }) }
+    }
     if (users.isEmpty()) {
         EmptyPanel("No users listed.", modifier)
         return
@@ -2820,7 +2835,7 @@ fun UsersPanel(
                         color = MaterialTheme.colorScheme.error)
                 }
                 if (onModerate != null) {
-                    PersonModButton(user, isMe, mod, myRank, leader, onModerate)
+                    PersonModButton(user, isMe, mod, myRank, leader, onModerate, onAsk = { ask = it })
                 }
                 if (onToggleIgnore != null && !isMe) {
                     IconButton(onClick = { onToggleIgnore(user.name) }) {

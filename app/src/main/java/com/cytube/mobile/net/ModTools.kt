@@ -35,7 +35,11 @@ data class ModPowers(
     val motd: Boolean = false,
     /** See and change who's a moderator, admin or owner: admins and up,
      *  as the website's Moderators list. */
-    val ranks: Boolean = false
+    val ranks: Boolean = false,
+    /** The channel's options (see ChannelOptions): moderators and up, and
+     *  those only admins may change ([adminOptions]). */
+    val options: Boolean = false,
+    val adminOptions: Boolean = false
 ) {
     /** Something to do to someone else in the user list. */
     val people: Boolean get() = kick || mute || ban
@@ -60,7 +64,9 @@ data class ModPowers(
                 lockPlaylist = hasPlaylist("playlistlock"),
                 polls = has("pollctl"),
                 motd = has("motdedit"),
-                ranks = rank >= Ranks.ADMIN
+                ranks = rank >= Ranks.ADMIN,
+                options = rank >= Ranks.MODERATOR,
+                adminOptions = rank >= Ranks.ADMIN
             )
         }
 
@@ -186,8 +192,31 @@ object ModRequests {
     fun shadowMute(name: String) = "/smute $name"
     fun unmute(name: String) = "/unmute $name"
     fun ban(name: String, reason: String) = "/ban $name $reason"
-    fun ipBan(name: String, reason: String) = "/ipban $name $reason"
+    /** The server reads a first word "range" or "wrange" as banning a
+     *  whole range of addresses, so a reason starting so is quoted. */
+    fun ipBan(name: String, reason: String): String {
+        val first = reason.substringBefore(' ')
+        val safe = if (first == "range" || first == "wrange") "\"$reason\"" else reason
+        return "/ipban $name $safe"
+    }
     const val CLEAR_CHAT = "/clear"
+
+    /**
+     * A chat line as the website sends it from someone of [rank]: with their
+     * rank as its "modflair" (their name in their rank's colour) when they
+     * wear the mod hat ([modHat]), or when it starts "/m ", which is taken
+     * off. Moderators and up only: the flair is null for everyone else,
+     * whose line goes as it is.
+     */
+    fun withModHat(text: String, rank: Double, modHat: Boolean): Pair<String, Int?> {
+        if (rank < Ranks.MODERATOR) return text to null
+        val flair = rank.toInt()
+        return when {
+            text.startsWith("/m ") -> text.substring(3) to flair
+            modHat -> text to flair
+            else -> text to null
+        }
+    }
 
     /** The chat command the website sends for [action]; null for one sent
      *  otherwise (the leader). */

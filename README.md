@@ -94,12 +94,12 @@ The channel's chat over fullscreen video, down one side, and fully usable: scrol
 
 Moderators, admins and owners get the website's own tools on a phone, each shown only where the channel's permissions let your rank use it:
 
-* **User list:** the gavel by a name gives or takes the leader, and kicks, mutes, shadow mutes, unmutes, bans (by name or IP address) or sets the rank of anyone ranked below you
+* **User list:** the gavel by a name shows their other names (and their address, where the server says it), gives or takes the leader, and kicks, mutes, shadow mutes, unmutes, bans (by name or IP address) or sets the rank of anyone ranked below you
 * **Playlist:** an item's ⋮ plays it next, moves it up or down, or makes it temporary or permanent; the ⋮ by the search box shuffles or clears the playlist, and locks or unlocks it
 * **Polls:** open one (with hidden results or a time it closes by itself, if you like) and end it
-* **The channel's ⋮ menu:** edit the notice, the **Moderators** list (give, change or take away ranks, as the website lets yours), the **Ban list** (unban), and clear chat for everyone
+* **The channel's ⋮ menu, under Moderation:** **Name colour on my messages** and **See shadow-muted chat** (struck through when shown), both off by default as on the website; the **Channel options** (voteskip, video length, AFK, chat throttling, new-account delays, and for admins the page title, password, outside CSS and JS links and the rest), the **Notice**, the **Moderators** list (give, change or take away ranks, as the website lets yours), the **Ban list** (unban), and clear chat for everyone
 
-Chat commands such as `/kick`, `/ban`, `/mute` and `/clear` work in the message box too. The channel's other settings (permissions, filters, emotes, CSS and JS) are still on the website.
+Chat commands such as `/kick`, `/ban`, `/mute` and `/clear` work in the message box too, and `/m ` before a message shows your name colour for that one. The channel's permissions, chat filters, emotes, CSS and JS editors and log are still on the website.
 
 ### Android TV / Fire TV
 
