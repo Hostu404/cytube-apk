@@ -90,6 +90,17 @@ The channel's chat over fullscreen video, down one side, and fully usable: scrol
 * Tap the channel name to refresh chat and playback
 * Opens `cytu.be/r/<channel>` links straight into the app
 
+### Moderating
+
+Moderators, admins and owners get the website's own tools on a phone, each shown only where the channel's permissions let your rank use it:
+
+* **User list:** the gavel by a name gives or takes the leader, and kicks, mutes, shadow mutes, unmutes, bans (by name or IP address) or sets the rank of anyone ranked below you
+* **Playlist:** an item's ⋮ plays it next, moves it up or down, or makes it temporary or permanent; the ⋮ by the search box shuffles or clears the playlist, and locks or unlocks it
+* **Polls:** open one (with hidden results or a time it closes by itself, if you like) and end it
+* **The channel's ⋮ menu:** edit the notice, the **Moderators** list (give, change or take away ranks, as the website lets yours), the **Ban list** (unban), and clear chat for everyone
+
+Chat commands such as `/kick`, `/ban`, `/mute` and `/clear` work in the message box too. The channel's other settings (permissions, filters, emotes, CSS and JS) are still on the website.
+
 ### Android TV / Fire TV
 
 Works with a TV remote's D-pad. From the video, press **Down**:

@@ -120,6 +120,10 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Size
 import com.cytube.mobile.data.isIgnoredName
+import com.cytube.mobile.net.ModPowers
+import com.cytube.mobile.net.NewPoll
+import com.cytube.mobile.net.PersonAction
+import com.cytube.mobile.net.PlaylistAction
 import com.cytube.mobile.net.ChannelUser
 import com.cytube.mobile.net.Emote
 import com.cytube.mobile.net.EmoteSet
@@ -2240,7 +2244,12 @@ fun PlaylistPanel(
     canAddNext: Boolean = false,
     queueStatus: QueueStatus? = null,
     /** (link, playNext) -> whether it was sent; false keeps the text so it can be fixed. */
-    onAddLink: (String, Boolean) -> Boolean = { _, _ -> false }
+    onAddLink: (String, Boolean) -> Boolean = { _, _ -> false },
+    /** What we may do to the playlist as a moderator (see ModPowers). */
+    mod: ModPowers = ModPowers.NONE,
+    /** See ChannelUiState.playlistLocked. */
+    locked: Boolean = true,
+    onEdit: (PlaylistAction) -> Unit = {}
 ) {
     if (items.isEmpty() && !canAdd) {
         EmptyPanel("The playlist is empty, or you do not have permission to see it.", modifier)
@@ -2307,6 +2316,7 @@ fun PlaylistPanel(
                     )
                 )
             }
+            PlaylistModMenu(mod, locked, onEdit)
         }
 
         if (filtered.isEmpty()) {
@@ -2381,12 +2391,14 @@ fun PlaylistPanel(
                                         }
                                     ) { append(MediaTypes.label(item.type) + " ↗") }
                                     if (item.queueby.isNotBlank()) { append(" · "); append(item.queueby) }
+                                    if (item.temp) append(" · temporary")
                                     if (!syncEnabled && !personallyResolvable) { append(" · unavailable unsynced") }
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        ItemModMenu(item, items, currentUid, mod, onEdit)
                         if (canDelete) {
                             IconButton(onClick = { onDelete(item.uid) }) {
                                 Icon(Icons.Default.Delete, contentDescription = "Remove",
@@ -2492,10 +2504,30 @@ fun PollPanel(
     /** The channel's emotes, shown in the poll as its page's script shows
      *  them, when emotes are shown at all. */
     emotes: EmoteSet = EmoteSet.EMPTY,
-    showEmotes: Boolean = true
+    showEmotes: Boolean = true,
+    /** May open and close polls (ModPowers.polls). */
+    canControl: Boolean = false,
+    onEndPoll: () -> Unit = {},
+    /** Opens a poll, then hears what went wrong (null once it's open). */
+    onOpenPoll: (NewPoll, (String?) -> Unit) -> Unit = { _, done -> done(null) }
 ) {
+    var newPoll by remember { mutableStateOf(false) }
+    if (newPoll) NewPollDialog(onOpen = onOpenPoll, onDismiss = { newPoll = false })
     if (poll == null) {
-        EmptyPanel("No poll is running right now.", modifier)
+        if (!canControl) {
+            EmptyPanel("No poll is running right now.", modifier)
+        } else {
+            Column(
+                modifier.fillMaxSize().padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text("No poll is running right now.", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = { newPoll = true }) { Text("New poll") }
+            }
+        }
         return
     }
     val votingOpen = !poll.closed && canVote
@@ -2503,6 +2535,12 @@ fun PollPanel(
     Column(modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             PollRichText(poll.title, MaterialTheme.typography.titleMedium, Modifier.weight(1f), emotes, showEmotes)
+            if (canControl && !poll.closed) {
+                TextButton(onClick = onEndPoll) { Text("End poll", color = MaterialTheme.colorScheme.error) }
+            }
+            if (canControl && poll.closed) {
+                TextButton(onClick = { newPoll = true }) { Text("New poll") }
+            }
             if (poll.closed) {
                 TextButton(onClick = onDismiss) { Text("Dismiss") }
             }
@@ -2682,7 +2720,13 @@ fun UsersPanel(
     colorFilter: List<Float>? = null,
     /** What the channel's CSS adds to people's names here, and how it draws
      *  them (.userlist-Name: see NameFlair). */
-    userListFlairs: NameFlairs = NameFlairs.NONE
+    userListFlairs: NameFlairs = NameFlairs.NONE,
+    /** What we may do to people here as a moderator (see ModPowers), our
+     *  rank and who leads; [onModerate] does it, null for no tools. */
+    mod: ModPowers = ModPowers.NONE,
+    myRank: Double = 0.0,
+    leader: String? = null,
+    onModerate: ((PersonAction) -> Unit)? = null
 ) {
     if (users.isEmpty()) {
         EmptyPanel("No users listed.", modifier)
@@ -2769,6 +2813,14 @@ fun UsersPanel(
                 rankLabel(user.rank)?.let {
                     Text(it, style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // Muted (or shadow muted), for whoever can lift it.
+                if (user.muted && mod.mute) {
+                    Text("muted", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error)
+                }
+                if (onModerate != null) {
+                    PersonModButton(user, isMe, mod, myRank, leader, onModerate)
                 }
                 if (onToggleIgnore != null && !isMe) {
                     IconButton(onClick = { onToggleIgnore(user.name) }) {

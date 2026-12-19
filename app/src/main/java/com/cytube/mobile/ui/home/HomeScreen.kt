@@ -146,10 +146,10 @@ fun HomeScreen(
                     Row(Modifier.padding(start = 12.dp)) {
                         Text("CyTube APK", fontWeight = FontWeight.SemiBold, modifier = Modifier.alignByBaseline())
                         Spacer(Modifier.width(8.dp))
-                        if (BuildConfig.VERSION_NAME.startsWith(SCULLY)) {
-                            ScullyName(Modifier.alignByBaseline())
-                        } else {
-                            Text(
+                        when {
+                            BuildConfig.VERSION_NAME.startsWith(BAN_HAMMER) -> BanHammerName(Modifier.alignByBaseline())
+                            BuildConfig.VERSION_NAME.startsWith(SCULLY) -> ScullyName(Modifier.alignByBaseline())
+                            else -> Text(
                                 BuildConfig.VERSION_NAME,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = maFaint(),
@@ -621,6 +621,54 @@ internal fun ScullyName(modifier: Modifier = Modifier, versionName: String = Bui
 
 /** This version's name. */
 private const val SCULLY = "scully"
+
+/**
+ * The version's picture, standing in for its name, b&: the ban hammer, for the version that
+ * brought moderator tools (res/drawable-nodpi/ban_hammer.webp, cropped from its drawing, its
+ * edge cleaned of the white it was drawn on so no rim shows on a dark bar, and shrunk). Drawn
+ * whole, a little taller than the title's letters, its middle on theirs, and the name for
+ * screen readers. A nightly's date still follows in the version's usual small grey. Smoothed
+ * down from its bigger picture (mipmaps), as Scully's portrait was.
+ */
+@Composable
+internal fun BanHammerName(modifier: Modifier = Modifier, versionName: String = BuildConfig.VERSION_NAME) {
+    val hammer = ImageBitmap.imageResource(R.drawable.ban_hammer).withMipMaps()
+    val title = MaterialTheme.typography.titleLarge.fontSize
+    val rest = versionName.removePrefix(BAN_HAMMER).trimStart()
+    Row(modifier) {
+        Layout(
+            modifier = Modifier
+                .alignByBaseline()
+                .padding(start = PORTRAIT_GAP)
+                .semantics { contentDescription = BAN_HAMMER }
+                .drawWithCache {
+                    val dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                    onDrawBehind { drawImage(hammer, dstSize = dstSize, filterQuality = FilterQuality.High) }
+                }
+        ) { _, _ ->
+            val height = HAMMER_HEIGHT.roundToPx()
+            val width = (height * hammer.width.toFloat() / hammer.height).roundToInt()
+            // As Scully's portrait: its middle on the middle of the title's letters.
+            val baseline = (height / 2f + title.toPx() * TITLE_MIDDLE).roundToInt()
+            layout(width, height, mapOf(FirstBaseline to baseline)) {}
+        }
+        if (rest.isNotEmpty()) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                rest,
+                style = MaterialTheme.typography.labelSmall,
+                color = maFaint(),
+                modifier = Modifier.alignByBaseline()
+            )
+        }
+    }
+}
+
+/** This version's name. */
+private const val BAN_HAMMER = "b&"
+
+/** The hammer's height, fixed in dp as the bar it sits in is. */
+private val HAMMER_HEIGHT = 32.dp
 
 /** The portrait: its size, and its room from the title. Fixed in dp, as the bar it sits in is. */
 private val PORTRAIT_SIZE = 33.dp

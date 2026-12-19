@@ -327,7 +327,9 @@ data class ChatMessage(
 data class ChannelUser(
     val name: String,
     val rank: Double,
-    val afk: Boolean
+    val afk: Boolean,
+    /** Muted, or shadow muted (which only moderators are told). */
+    val muted: Boolean = false
 ) {
     companion object {
         fun from(o: JSONObject): ChannelUser {
@@ -335,7 +337,8 @@ data class ChannelUser(
             return ChannelUser(
                 name = o.optString("name", ""),
                 rank = o.optDouble("rank", 0.0),
-                afk = meta.optBoolean("afk", false)
+                afk = meta.optBoolean("afk", false),
+                muted = meta.optBoolean("muted", false) || meta.optBoolean("smuted", false)
             )
         }
 
@@ -367,7 +370,9 @@ data class PlaylistItem(
     val queueby: String,
     /** A custom embed's or PeerTube item's meta.embed, for [link]; null for
      *  everything else (their type and id are enough). */
-    val embed: MediaEmbed? = null
+    val embed: MediaEmbed? = null,
+    /** Removed once it has played (CyTube's temporary items). */
+    val temp: Boolean = false
 ) {
     /** The page it came from, as the website links its playlist titles (see
      *  MediaLink.pageOf); null when there's none to go to. */
@@ -384,6 +389,7 @@ data class PlaylistItem(
                 type = type,
                 mediaId = media.optString("id", ""),
                 queueby = o.optString("queueby", ""),
+                temp = o.optBoolean("temp", false),
                 embed = if (type != "cu" && type != "pt") null
                     else media.optJSONObject("meta")?.optJSONObject("embed")?.let { e ->
                         MediaEmbed(

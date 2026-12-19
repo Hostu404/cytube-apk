@@ -41,6 +41,16 @@ sealed interface CyTubeEvent {
     data class ItemMoved(val uid: Int, val afterUid: Int) : CyTubeEvent
     data class ItemDeleted(val uid: Int) : CyTubeEvent
     data class PlaylistLocked(val locked: Boolean) : CyTubeEvent
+    /** The channel's Moderators list, as asked for. */
+    data class ChannelRanks(val entries: List<RankEntry>) : CyTubeEvent
+    /** A rank we tried to set, refused, with the server's reason. */
+    data class RankChangeFailed(val message: String) : CyTubeEvent
+    /** The channel's ban list, as asked for. */
+    data class BanList(val entries: List<BanEntry>) : CyTubeEvent
+    /** A ban lifted (by anyone). */
+    data class Unbanned(val id: Int) : CyTubeEvent
+    /** A playlist item made temporary or permanent. */
+    data class ItemTempChanged(val uid: Int, val temp: Boolean) : CyTubeEvent
 
     data class Chat(val message: ChatMessage) : CyTubeEvent
     data object ChatCleared : CyTubeEvent
@@ -62,7 +72,7 @@ sealed interface CyTubeEvent {
      *  server counts them; 0 when there are none. */
     data class DrinkCount(val count: Int) : CyTubeEvent
     /** setUserMeta carries only a user's status flags — never their rank. */
-    data class UserAfkChanged(val name: String, val afk: Boolean) : CyTubeEvent
+    data class UserAfkChanged(val name: String, val muted: Boolean, val afk: Boolean) : CyTubeEvent
     data class UserRankChanged(val name: String, val rank: Double) : CyTubeEvent
     data class LeaderChanged(val name: String?) : CyTubeEvent
 

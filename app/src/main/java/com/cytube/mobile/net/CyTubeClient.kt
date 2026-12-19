@@ -1,5 +1,6 @@
 package com.cytube.mobile.net
 
+import io.socket.client.Ack
 import io.socket.client.IO
 import io.socket.client.Manager
 import io.socket.client.Socket
@@ -282,6 +283,17 @@ class CyTubeClient(
             if (uid < 0) null else CyTubeEvent.ItemMoved(uid, playlistPosition(it))
         }
         obj(s, "delete") { CyTubeEvent.ItemDeleted(it.optInt("uid", -1)) }
+        arr(s, "channelRanks") { CyTubeEvent.ChannelRanks(RankEntry.listFrom(it)) }
+        obj(s, "channelRankFail") { CyTubeEvent.RankChangeFailed(it.optString("msg").ifBlank { "That rank couldn't be set." }) }
+        arr(s, "banlist") { CyTubeEvent.BanList(BanEntry.listFrom(it)) }
+        obj(s, "banlistRemove") {
+            val id = it.optInt("id", -1)
+            if (id < 0) null else CyTubeEvent.Unbanned(id)
+        }
+        obj(s, "setTemp") {
+            val uid = it.optInt("uid", -1)
+            if (uid < 0) null else CyTubeEvent.ItemTempChanged(uid, it.optBoolean("temp", false))
+        }
         s.on("setPlaylistLocked") { args ->
             emit(CyTubeEvent.PlaylistLocked(args.firstOrNull() as? Boolean ?: false))
         }
@@ -302,7 +314,10 @@ class CyTubeClient(
             val name = it.optString("name")
             val meta = it.optJSONObject("meta")
             if (name.isBlank() || meta == null) null
-            else CyTubeEvent.UserAfkChanged(name, meta.optBoolean("afk", false))
+            else CyTubeEvent.UserAfkChanged(
+                name, muted = meta.optBoolean("muted", false) || meta.optBoolean("smuted", false),
+                afk = meta.optBoolean("afk", false)
+            )
         }
         obj(s, "setUserRank") {
             val name = it.optString("name")
@@ -441,6 +456,29 @@ class CyTubeClient(
      *  and quietly ignores it if voteskip is off or our rank can't vote. */
     fun voteSkip() { socket?.emit("voteskip") }
     fun deleteItem(uid: Int) { socket?.emit("delete", uid) }
+
+    // ---- Moderation, as cytu.be's own page sends it (see ModRequests) ----
+
+    fun assignLeader(name: String) { socket?.emit("assignLeader", ModRequests.assignLeader(name)) }
+    fun moveItem(uid: Int, afterUid: Int?) { socket?.emit("moveMedia", ModRequests.move(uid, afterUid)) }
+    fun setTemp(uid: Int, temp: Boolean) { socket?.emit("setTemp", ModRequests.setTemp(uid, temp)) }
+    fun shufflePlaylist() { socket?.emit("shufflePlaylist") }
+    fun clearPlaylist() { socket?.emit("clearPlaylist") }
+    fun togglePlaylistLock() { socket?.emit("togglePlaylistLock") }
+    fun closePoll() { socket?.emit("closePoll") }
+    fun requestChannelRanks() { socket?.emit("requestChannelRanks") }
+    fun requestBanlist() { socket?.emit("requestBanlist") }
+    fun setChannelRank(name: String, rank: Int) { socket?.emit("setChannelRank", ModRequests.setRank(name, rank)) }
+    fun unban(id: Int, name: String) { socket?.emit("unban", ModRequests.unban(id, name)) }
+    fun setMotd(motd: String) { socket?.emit("setMotd", ModRequests.setMotd(motd)) }
+
+    /** Opens [poll]; [reply] hears what went wrong, or null once it's
+     *  open. False, and nothing sent, without a connection to send it on. */
+    fun openPoll(poll: NewPoll, reply: (String?) -> Unit): Boolean {
+        val s = socket ?: return false
+        s.emit("newPoll", ModRequests.newPoll(poll), Ack { args -> reply(ModRequests.replyError(args.firstOrNull())) })
+        return true
+    }
 
     fun queue(id: String, type: String, atEnd: Boolean = true, temp: Boolean = false) {
         socket?.emit("queue", JSONObject().apply {

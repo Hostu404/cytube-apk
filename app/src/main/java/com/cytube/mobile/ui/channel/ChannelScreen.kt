@@ -1635,6 +1635,10 @@ fun ChannelScreen(
                     canAddNext = state.canQueueNext,
                     queueStatus = state.queueStatus,
                     onAddLink = onQueueLink,
+                    // As a moderator, as the channel's permissions allow.
+                    mod = state.mod,
+                    locked = state.playlistLocked,
+                    onEdit = vm::editPlaylist,
                     modifier = Modifier.fillMaxHeight(0.8f)
                 )
                 Panel.USERS -> UsersPanel(
@@ -1649,6 +1653,10 @@ fun ChannelScreen(
                     // Works signed in or not: it's only on this device.
                     ignored = state.ignored,
                     onToggleIgnore = onToggleIgnore,
+                    mod = state.mod,
+                    myRank = state.localRank,
+                    leader = state.leader,
+                    onModerate = vm::moderate,
                     modifier = Modifier.fillMaxHeight(0.8f)
                 )
                 Panel.POLL -> PollPanel(
@@ -1659,12 +1667,17 @@ fun ChannelScreen(
                     onDismiss = { vm.dismissPoll(); openPanel = null },
                     emotes = state.emotes,
                     showEmotes = state.showEmotes,
+                    canControl = state.mod.polls,
+                    onEndPoll = vm::closePoll,
+                    onOpenPoll = vm::openPoll,
                     modifier = Modifier.fillMaxHeight(0.8f)
                 )
             }
         }
     }
 
+    // A channel setting a moderator has open (see ModerationSection).
+    var modDialog by remember { mutableStateOf<ModDialog?>(null) }
     if (showModeSheet) {
         ChannelOptionsSheet(
             current = state.effectiveMode,
@@ -1683,9 +1696,29 @@ fun ChannelScreen(
                 fadeFromTouch = false
                 peeking = false
             },
+            onClearChat = if (state.mod.clearChat) vm::clearChat else null,
+            onEditNotice = if (state.mod.motd) {
+                { showModeSheet = false; modDialog = ModDialog.NOTICE }
+            } else null,
+            onRanks = if (state.mod.ranks) {
+                { showModeSheet = false; vm.requestChannelRanks(); modDialog = ModDialog.RANKS }
+            } else null,
+            onBanList = if (state.mod.ban) {
+                { showModeSheet = false; vm.requestBanList(); modDialog = ModDialog.BANS }
+            } else null,
             onSelect = { vm.setMode(it); showModeSheet = false },
             onDismiss = { showModeSheet = false }
         )
+    }
+    when (modDialog) {
+        ModDialog.NOTICE -> EditNoticeDialog(
+            state.motd, onSave = { vm.setMotd(it); modDialog = null }, onDismiss = { modDialog = null }
+        )
+        ModDialog.RANKS -> RanksDialog(
+            state.channelRanks, state.localRank, onSetRank = vm::setChannelRank, onDismiss = { modDialog = null }
+        )
+        ModDialog.BANS -> BanListDialog(state.banList, onUnban = vm::unban, onDismiss = { modDialog = null })
+        null -> Unit
     }
 
     PlaybackDialogs(
@@ -2431,6 +2464,12 @@ private fun ChannelOptionsSheet(
     /** Null where there's no lights down (Compatibility View). */
     lightsDown: Boolean?,
     onToggleLightsDown: () -> Unit,
+    /** The moderation tools (see ModerationSection); each null where we
+     *  may not use it. */
+    onClearChat: (() -> Unit)?,
+    onEditNotice: (() -> Unit)?,
+    onRanks: (() -> Unit)?,
+    onBanList: (() -> Unit)?,
     onSelect: (CompatMode) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -2456,6 +2495,7 @@ private fun ChannelOptionsSheet(
                     onToggle = onToggleLightsDown
                 )
             }
+            ModerationSection(onEditNotice, onRanks, onBanList, onClearChat)
             Spacer(Modifier.height(12.dp))
             Text("Compatibility", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(4.dp))

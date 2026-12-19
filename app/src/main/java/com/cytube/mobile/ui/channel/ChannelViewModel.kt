@@ -349,6 +349,16 @@ data class ChannelUiState(
      *  silently ignores either from anyone else. */
     val canJump: Boolean = false,
     val canDelete: Boolean = false,
+    /** What we may do here as a moderator, as the channel's permissions
+     *  allow our rank (see ModPowers); the tools for the rest aren't shown. */
+    val mod: ModPowers = ModPowers.NONE,
+    /** Only those the channel allows may add to the playlist. */
+    val playlistLocked: Boolean = true,
+    /** The channel's Moderators list, once asked for (ModPowers.ranks);
+     *  null until it comes. */
+    val channelRanks: PersistentList<RankEntry>? = null,
+    /** The channel's ban list, once asked for (ModPowers.ban). */
+    val banList: PersistentList<BanEntry>? = null,
     /** Whether the channel allows vote skipping and our rank may vote (the
      *  server ignores a vote otherwise, so the button is hidden). */
     val canVoteskip: Boolean = false,
@@ -1242,6 +1252,24 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                     val item = s.playlist.firstOrNull { it.uid == event.uid } ?: return@update s
                     s.copy(playlist = insertAfter(s.playlist.removing(item), item, event.afterUid))
                 }
+                is CyTubeEvent.ChannelRanks -> update {
+                    it.copy(channelRanks = event.entries
+                        .sortedWith(compareByDescending<RankEntry> { e -> e.rank }.thenBy { e -> e.name.lowercase() })
+                        .toPersistentList())
+                }
+                is CyTubeEvent.RankChangeFailed -> showTransientStatus(event.message)
+                is CyTubeEvent.BanList -> update {
+                    it.copy(banList = event.entries.sortedBy { e -> e.name.lowercase() }.toPersistentList())
+                }
+                is CyTubeEvent.Unbanned -> update { s ->
+                    val bans = s.banList ?: return@update s
+                    s.copy(banList = bans.filterNot { it.id == event.id }.toPersistentList())
+                }
+                is CyTubeEvent.ItemTempChanged -> update { s ->
+                    val idx = s.playlist.indexOfFirst { it.uid == event.uid }
+                    if (idx < 0 || s.playlist[idx].temp == event.temp) s
+                    else s.copy(playlist = s.playlist.replacingAt(idx, s.playlist[idx].copy(temp = event.temp)))
+                }
                 is CyTubeEvent.ItemDeleted -> update { s ->
                     s.copy(playlist = s.playlist.removingAll { it.uid == event.uid })
                 }
@@ -1269,7 +1297,8 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                 // exists for) even though at most one entry changes here.
                 is CyTubeEvent.UserAfkChanged -> update { s ->
                     val idx = s.users.indexOfFirst { it.name == event.name }
-                    if (idx < 0) s else s.copy(users = s.users.replacingAt(idx, s.users[idx].copy(afk = event.afk)))
+                    if (idx < 0) s
+                    else s.copy(users = s.users.replacingAt(idx, s.users[idx].copy(afk = event.afk, muted = event.muted)))
                 }
                 is CyTubeEvent.UserRankChanged -> update { s ->
                     val idx = s.users.indexOfFirst { it.name == event.name }
@@ -2565,6 +2594,74 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
     fun jumpTo(uid: Int) = client.jumpTo(uid)
     fun deleteItem(uid: Int) = client.deleteItem(uid)
 
+    // ---- Moderation (see ModPowers), each sent as the website sends it ----
+
+    fun moderate(action: PersonAction) {
+        when (action) {
+            is PersonAction.Leader -> client.assignLeader(action.name)
+            is PersonAction.SetRank -> setChannelRank(action.name, action.rank)
+            else -> ModRequests.command(action)?.let(client::sendChat)
+        }
+    }
+
+    /** Asks for the Moderators list afresh: "Loading…" till it comes, not
+     *  the one from last time. */
+    fun requestChannelRanks() {
+        update { it.copy(channelRanks = null) }
+        client.requestChannelRanks()
+    }
+
+    /** Asks for the ban list afresh, as [requestChannelRanks]. */
+    fun requestBanList() {
+        update { it.copy(banList = null) }
+        client.requestBanlist()
+    }
+
+    /** Gives [name] [rank] (see Ranks), then asks for the list again once
+     *  the server has had a moment to save it. A refusal comes back as a
+     *  status line (RankChangeFailed). */
+    fun setChannelRank(name: String, rank: Int) {
+        client.setChannelRank(name, rank)
+        viewModelScope.launch {
+            delay(RANKS_REFRESH_MS)
+            client.requestChannelRanks()
+        }
+    }
+
+    fun unban(ban: BanEntry) = client.unban(ban.id, ban.name)
+
+    fun setMotd(motd: String) = client.setMotd(motd)
+
+    fun editPlaylist(action: PlaylistAction) = when (action) {
+        is PlaylistAction.Move -> client.moveItem(action.uid, action.afterUid)
+        is PlaylistAction.SetTemp -> client.setTemp(action.uid, action.temp)
+        PlaylistAction.Shuffle -> client.shufflePlaylist()
+        PlaylistAction.Clear -> client.clearPlaylist()
+        PlaylistAction.ToggleLock -> client.togglePlaylistLock()
+    }
+
+    fun clearChat() = client.sendChat(ModRequests.CLEAR_CHAT)
+
+    fun closePoll() = client.closePoll()
+
+    /** Opens [poll]; [done] hears what went wrong, or null once it's open
+     *  (or when the server hasn't said within a few seconds: the poll
+     *  itself shows up if it opened). */
+    fun openPoll(poll: NewPoll, done: (String?) -> Unit) {
+        var answered = false
+        fun answer(error: String?) {
+            if (answered) return
+            answered = true
+            done(error)
+        }
+        val wait = viewModelScope.launch { delay(POLL_REPLY_WAIT_MS); answer(null) }
+        val sent = client.openPoll(poll) { error -> viewModelScope.launch { wait.cancel(); answer(error) } }
+        if (!sent) {
+            wait.cancel()
+            answer("Not connected to the channel.")
+        }
+    }
+
     // ---- personal/unsynced playback ----
     //
     // Turning "stay in sync" off is more than just disabling SyncEngine's
@@ -2912,15 +3009,19 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         val canDelete = perms?.allowsPlaylistAction("playlistdelete", rank, playlistOpen) == true
         val canVote = perms?.allows("pollvote", rank) ?: true
         val canSkip = voteskipAllowed && perms?.allows("voteskip", rank) == true
+        val mod = ModPowers.of(perms, rank, playlistOpen)
+        val locked = !playlistOpen
         update {
             if (it.canQueue == canAdd && it.canQueueNext == canNext &&
                 it.canJump == canJump && it.canDelete == canDelete &&
-                it.canVotePoll == canVote && it.canVoteskip == canSkip
+                it.canVotePoll == canVote && it.canVoteskip == canSkip &&
+                it.mod == mod && it.playlistLocked == locked
             ) it
             else it.copy(
                 canQueue = canAdd, canQueueNext = canNext,
                 canJump = canJump, canDelete = canDelete,
-                canVotePoll = canVote, canVoteskip = canSkip
+                canVotePoll = canVote, canVoteskip = canSkip,
+                mod = mod, playlistLocked = locked
             )
         }
     }
@@ -3330,3 +3431,9 @@ private object StylesheetCache {
         while (sheets.size > KEEP) sheets.remove(sheets.keys.first())
     }
 }
+
+/** How long a new poll waits for the server to say whether it opened. */
+private const val POLL_REPLY_WAIT_MS = 8_000L
+
+/** How long after setting a rank the Moderators list is asked for again. */
+private const val RANKS_REFRESH_MS = 1_000L
