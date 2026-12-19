@@ -30,10 +30,18 @@ class ChannelScriptTest {
                 "[title=\"/flip\"] {display: none} [title=\"/flip\"] + .channel-emote {transform: scaleX(-1)}"
         )
         val own = ChannelStyle.parse("[title=\"/flip\"] {display: none} [title=\"/flip\"] + .channel-emote {transform: scaleY(-1)}")
-        val mods = ChannelStyle.modifiersOf(listOf(linked, own))
+        val page = ChannelStyle.parsePage(
+            listOf(
+                ("[title=\"/spin\"] {display: none} [title=\"/spin\"] + .channel-emote {transform: rotate(90deg)}" +
+                    "[title=\"/flip\"] {display: none} [title=\"/flip\"] + .channel-emote {transform: scaleX(-1)}") to "https://example.com/fx.css",
+                "[title=\"/flip\"] {display: none} [title=\"/flip\"] + .channel-emote {transform: scaleY(-1)}" to "https://cytu.be/r/x"
+            ),
+            "https://cytu.be/r/x"
+        )
+        val mods = page.effects.modifiers
         assertEquals(setOf("/spin", "/flip"), mods.keys)
-        // The channel's own wins.
-        assertEquals(own.effects.modifiers["/flip"], mods["/flip"])
-        assertTrue(ChannelStyle.modifiersOf(listOf(ChannelStyle.parse(""), ChannelStyle.parse(""))).isEmpty())
+        // The channel's own, which comes last, wins.
+        assertEquals(own.effects.modifiers["/flip"]?.target, mods["/flip"]?.target)
+        assertTrue(linked.effects.modifiers.keys.containsAll(mods.keys))
     }
 }

@@ -234,6 +234,9 @@ data class ChannelUiState(
     /** Snow the channel's notice and CSS make fall over its page, drawn
      *  lightly behind the chat (see Snowfall); null for none. */
     val snowfall: Snowfall? = null,
+    /** Drink calls since this video started, as the server counts them
+     *  (see CyTubeEvent.DrinkCount); 0 for none. */
+    val drinkCount: Int = 0,
     val showEmotes: Boolean = true,
     /** Mirrors the Settings toggle (off by default, same as Settings);
      *  MainActivity reads this (via PlaybackHost) to decide whether leaving
@@ -468,7 +471,10 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
      *  another (see shareKeyframes). */
     private var ownCss: String = ""
     private val linkedCss = HashMap<String, String>()
-    private var keyframesJob: Job? = null
+    /** All of them read as one, as the page has them (see readPageStyle):
+     *  what everything drawn in chat comes from. */
+    private var pageStyle: ChannelStyle = ChannelStyle.EMPTY
+    private var pageStyleJob: Job? = null
     /** Which of [linkedStyles] have been fetched since the latest join. */
     private val linkedFresh = HashSet<String>()
     private var linkedStylesJob: Job? = null
@@ -550,31 +556,13 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
      * Nothing happens when the styles are the same as before.
      */
     private fun refreshTextStyles() {
-        val styles = listOf(ownStyle) + linkedAddresses().mapNotNull { linkedStyles[it] }
         val styled = !isTv
-        // The channel's own last, so its looks are the ones kept.
-        val looks = if (!styled) emptyMap()
-        else styles.asReversed().fold(emptyMap<String, TextLook>()) { all, style -> all + style.effects.textLooks }
-        // A limit on emotes in a message from any of them (see EmoteLimit).
-        val limits = styles.flatMap { it.effects.emoteLimits }.distinct()
-        // What a class does to the emotes in it, from any of them: the
-        // channel's own last, so its own are the ones kept.
-        val classFx = styles.asReversed().fold(emptyMap<String, EmoteModifier>()) { all, style -> all + style.effects.classFx }
-        val floating = styles.flatMapTo(HashSet()) { it.effects.floating }
-        // Classes on lines of their own, or within one: the channel's own last.
-        val lineClasses = HashSet<String>()
-        val inlineClasses = HashSet<String>()
-        for (style in styles.asReversed()) {
-            lineClasses -= style.effects.inlineClasses; lineClasses += style.effects.lineClasses
-            inlineClasses -= style.effects.lineClasses; inlineClasses += style.effects.inlineClasses
-        }
-        val effects = ownStyle.effects.withTextLooks(looks, styled).withEmoteLimits(limits).withClassFx(classFx)
-            .withFloating(floating)
-            // Emote modifiers wherever the channel keeps them, its own last.
-            .withModifiers(ChannelStyle.modifiersOf(styles.asReversed()))
+        // Everything from all its stylesheets read as one (see readPageStyle):
+        // its modifiers, text looks, limits and the rest.
+        val page = pageStyle.effects
+        val effects = page.withTextLooks(if (styled) page.textLooks else emptyMap(), styled)
             // A limit on emotes its script sets (window.EMOTESPERLINE).
             .withEmotesPerMessage(ChannelScript.emotesPerMessage(channelScript))
-            .withLineClasses(lineClasses, inlineClasses)
         fun sameAs(now: EmoteEffects) = now.modifiers == effects.modifiers && now.baseEmotePx == effects.baseEmotePx &&
             now.styledText == effects.styledText && now.textLooks == effects.textLooks &&
             now.emoteLimits == effects.emoteLimits && now.classFx == effects.classFx && now.floating == effects.floating &&
@@ -635,50 +623,49 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         refreshBackdrop()
-        refreshTextStyles()
-        refreshNameLooks()
-        shareKeyframes()
+        readPageStyle()
     }
 
     /**
-     * A stylesheet can name an animation whose @keyframes are in another of
-     * the channel's (an imported one, say): reads any such again with the
-     * keyframes of them all, as the page has them all at once, then works
-     * the looks out again. Each only once for what it was missing.
+     * Reads the channel's stylesheets as one, as the page has them (see
+     * ChannelStyle.parsePage): the ones it links first, its own CSS last.
+     * Two of them styling the same thing then add up, as on the page (a
+     * name's colour in one and its size in another), rather than one
+     * replacing the other, and an animation can have its keyframes in
+     * another. Off the main thread; then works out again everything drawn
+     * in chat from it. A newer read replaces one still going.
      */
-    private fun shareKeyframes() {
-        if (keyframesJob?.isActive == true) return
-        val sheets = listOf<String?>(null) + linkedAddresses().filter { it in linkedStyles }
-        fun styleOf(url: String?) = if (url == null) ownStyle else linkedStyles[url]
-        val all = HashMap<String, List<CssKeyframe>>()
-        for (url in sheets) styleOf(url)?.keyframes?.forEach { (name, frames) -> all.putIfAbsent(name, frames) }
-        val stale = sheets.filter { url -> styleOf(url)?.missingAnimations?.any { it in all } == true }
-        if (stale.isEmpty()) return
-        keyframesJob = viewModelScope.launch {
+    private fun readPageStyle() {
+        pageStyleJob?.cancel()
+        pageStyleJob = viewModelScope.launch {
             val page = pageAddress()
-            for (url in stale) {
-                val css = if (url == null) ownCss else linkedCss[url] ?: continue
-                val again = withContext(Dispatchers.Default) { ChannelStyle.parse(css, url ?: page, all) }
-                if (url == null) { if (css == ownCss) ownStyle = again } else linkedStyles[url] = again
-            }
-            refreshBackdrop()
+            // In the order the page has them (see ChannelStyle.pageOrder);
+            // those not read (yet, or on TV) left out.
+            val order = ChannelStyle.pageOrder(
+                webAddress(externalCssUrl), ownStyle.imports, scriptStylesheets
+            ) { url -> linkedStyles[url]?.imports.orEmpty() }
+            val own = ownCss
+            val sheets = order.mapNotNull { url -> if (url == null) own to page else linkedCss[url]?.let { it to url } }
+            pageStyle = withContext(Dispatchers.Default) { ChannelStyle.parsePage(sheets, page) }
             refreshTextStyles()
             refreshNameLooks()
         }
     }
 
-    /** Name colours and flair, and the colour filters over the chat, from
-     *  the channel's CSS and the stylesheets it links (read so far), together
-     *  as the page has them: the channel's own last, as in refreshTextStyles. */
+    /** Name colours and flair, the colour filters over the chat, and whose
+     *  messages it hides, from the channel's stylesheets read as one (see
+     *  readPageStyle). */
     private fun refreshNameLooks() {
-        val sheets = (listOf(ownStyle) + linkedAddresses().mapNotNull { linkedStyles[it] }).asReversed()
-        val names = sheets.fold(NameColors.NONE) { all, sheet -> all.then(sheet.nameColors) }
-        val filters = ChatFilters.of(sheets.map { it.pageFilters })
-        val flairs = sheets.fold(NameFlairs.NONE) { all, sheet -> all.then(sheet.nameFlairs) }
-        val listFlairs = sheets.fold(NameFlairs.NONE) { all, sheet -> all.then(sheet.userListFlairs) }
+        val page = pageStyle
+        val filters = ChatFilters.of(listOf(page.pageFilters))
         update { s ->
-            if (s.nameColors == names && s.chatFilters == filters && s.nameFlairs == flairs && s.userListFlairs == listFlairs) s
-            else s.copy(nameColors = names, chatFilters = filters, nameFlairs = flairs, userListFlairs = listFlairs)
+            val looks = if (s.nameColors == page.nameColors && s.chatFilters == filters &&
+                s.nameFlairs == page.nameFlairs && s.userListFlairs == page.userListFlairs
+            ) s else s.copy(
+                nameColors = page.nameColors, chatFilters = filters,
+                nameFlairs = page.nameFlairs, userListFlairs = page.userListFlairs
+            )
+            looks.withHiddenMessages(page.hiddenMessages)
         }
         refreshSnow()
     }
@@ -690,9 +677,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
      *  long). Not on TV, where the chat has no room for it. */
     private fun refreshSnow() {
         snowJob?.cancel()
-        val floaters = if (isTv) emptyMap()
-        else (listOf(ownStyle) + linkedAddresses().mapNotNull { linkedStyles[it] }).asReversed()
-            .fold(emptyMap<String, Floater>()) { all, sheet -> all + sheet.floaters }
+        val floaters = if (isTv) emptyMap() else pageStyle.floaters
         val motd = _state.value.motd
         if (floaters.isEmpty() || motd.isBlank()) {
             update { s -> if (s.snowfall == null) s else s.copy(snowfall = null) }
@@ -1291,6 +1276,8 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                     if (idx < 0) s else s.copy(users = s.users.replacingAt(idx, s.users[idx].copy(rank = event.rank)))
                 }
                 is CyTubeEvent.UserCount -> update { it.copy(userCount = event.count) }
+
+                is CyTubeEvent.DrinkCount -> update { it.copy(drinkCount = event.count.coerceAtLeast(0)) }
 
                 is CyTubeEvent.LeaderChanged -> {
                     update { it.copy(leader = event.name) }

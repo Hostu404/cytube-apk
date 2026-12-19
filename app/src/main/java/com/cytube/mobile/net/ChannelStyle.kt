@@ -80,13 +80,58 @@ class ChannelStyle(
         /** CSS longer than this is cut off before parsing. */
         private const val MAX_CSS_CHARS = 200_000
 
-        /** Emote modifiers from [sheets], in the order the page has them
-         *  (the channel's own CSS last, so its own win): a channel whose
-         *  effects are in a stylesheet it imports or links has them too. */
-        fun modifiersOf(sheets: List<ChannelStyle>): Map<String, EmoteModifier> {
-            val withAny = sheets.filter { it.effects.modifiers.isNotEmpty() }
-            if (withAny.size <= 1) return withAny.firstOrNull()?.effects?.modifiers ?: emptyMap()
-            return withAny.fold(emptyMap()) { all, sheet -> all + sheet.effects.modifiers }
+        /** Everything the page's stylesheets come to, together. */
+        private const val MAX_PAGE_CSS_CHARS = 1_000_000
+
+        /**
+         * The order a channel's stylesheets are in on its page, which decides
+         * which of two rules wins a tie: its External CSS, then what its own
+         * CSS @imports, its own CSS (null here), then what its script adds to
+         * the page, each after what it imports in turn ([importsOf]). One
+         * that's on the page twice (imported, and added by the script too)
+         * counts where it's last: its later copy's rules win the tie.
+         */
+        fun pageOrder(
+            external: String?,
+            ownImports: List<String>,
+            scriptSheets: List<String>,
+            importsOf: (String) -> List<String>
+        ): List<String?> {
+            val order = ArrayList<String?>()
+            fun add(url: String, depth: Int) {
+                if (depth > MAX_IMPORT_DEPTH) return
+                for (imported in importsOf(url)) add(imported, depth + 1)
+                order.remove(url)
+                order.add(url)
+            }
+            external?.let { add(it, 0) }
+            for (url in ownImports) add(url, 0)
+            order.add(null)
+            for (url in scriptSheets) add(url, 0)
+            return order
+        }
+
+        private const val MAX_IMPORT_DEPTH = 3
+
+        /**
+         * A channel's stylesheets read as one, as the browser reads the page:
+         * [sheets] are each one's text and its own address, in the order the
+         * page has them (the ones it links first, its own CSS last). Every
+         * rule takes its place in one cascade, so two sheets styling the same
+         * thing add up (a name's colour in one, its size in another) rather
+         * than one replacing the other, and an animation can have its
+         * keyframes in another sheet. Each sheet's relative addresses are
+         * made absolute against its own first, and each is closed off (an
+         * unclosed comment or rule ends with it, as in the browser), so one
+         * can't swallow the next. [base] is the channel page's address.
+         */
+        fun parsePage(sheets: List<Pair<String, String?>>, base: String?): ChannelStyle {
+            val text = StringBuilder()
+            for ((css, sheetBase) in sheets) {
+                if (text.length >= MAX_PAGE_CSS_CHARS) break
+                text.append(absoluteUrls(closedOff(stripComments(css.take(MAX_CSS_CHARS))), sheetBase)).append('\n')
+            }
+            return runCatching { CssReader(text.take(MAX_PAGE_CSS_CHARS).toString(), base).read() }.getOrDefault(EMPTY)
         }
 
         /** [base] is the address relative ones in it are relative to: the
@@ -409,7 +454,7 @@ class EmoteEffects(
         if (classes == floating) this else copy(floating = classes)
 
     /** The same, with [mods] as its modifiers: the channel's own and those
-     *  of the stylesheets it links (see ChannelStyle.modifiersOf). */
+     *  of the stylesheets it links. */
     fun withModifiers(mods: Map<String, EmoteModifier>): EmoteEffects =
         if (mods == modifiers) this else copy(modifiers = mods)
 
@@ -999,93 +1044,130 @@ private class CssReader(
         val self = LinkedHashMap<String, MutableMap<String, String>>()
         val next = LinkedHashMap<String, MutableMap<String, String>>()
         val nextNext = LinkedHashMap<String, MutableMap<String, String>>()
+        // How strongly each one's hold (see cascadeInto).
+        val selfRanks = HashMap<String, MutableMap<String, Int>>()
+        val nextRanks = HashMap<String, MutableMap<String, Int>>()
+        val nextNextRanks = HashMap<String, MutableMap<String, Int>>()
+        // And the rank colours' (see NameColors).
+        val colorRanks = HashMap<String, Int>()
         val colors = HashMap<String, Int>()
         var overriding = 0
         var baseEmotePx = EmoteEffects.DEFAULT_EMOTE_PX
-        val hiddenImages = LinkedHashSet<String>()
-        val hiddenNames = LinkedHashSet<String>()
-        val hiddenPrefixes = LinkedHashSet<String>()
-        val emoteLimits = ArrayList<EmoteLimit>()
-        val hiddenKinds = LinkedHashSet<String>()
-        val lineClasses = LinkedHashSet<String>()
-        val inlineClasses = LinkedHashSet<String>()
+        var baseEmoteRank = -1
+        // Each hide's, and each class's laid out as a box or within a line,
+        // display as the cascade leaves it: a later or stronger rule that
+        // shows it again undoes the hide, as on the page.
+        val imageDisplay = Cascaded<String>(MAX_HIDDEN)
+        val nameDisplay = Cascaded<String>(MAX_HIDDEN)
+        val prefixDisplay = Cascaded<String>(MAX_HIDDEN)
+        val limitDisplay = Cascaded<EmoteLimit>(MAX_EMOTE_LIMITS)
+        val kindDisplay = Cascaded<String>(MAX_HIDDEN)
+        val lineDisplay = Cascaded<String>(MAX_LINE_CLASSES)
+        // The rules of each class that might float, merged: fixed to the
+        // screen in one rule and set moving in another floats too.
+        val floatCandidates = floatCandidates()
+        val floatDecls = LinkedHashMap<String, MutableMap<String, String>>()
+        val floatRanks = HashMap<String, MutableMap<String, Int>>()
         val classEmotes = LinkedHashMap<String, MutableMap<String, String>>()
+        val classEmotesRanks = HashMap<String, MutableMap<String, Int>>()
         val floating = LinkedHashSet<String>()
         val floaters = HashMap<String, Floater>()
         val pageFilters = PageFilterReader()
         val flairs = NameFlairReader()
         for ((selectors, decls, important) in rules) {
-            // Fixed to the screen and moving for ever: decoration, not text.
-            val floats = decls["position"]?.lowercase() == "fixed" &&
-                FLOAT_ANIMATION_PROPS.any { decls[it]?.contains("infinite", ignoreCase = true) == true }
-            if (floats) {
-                val floater = runCatching { floaterOf(decls) }.getOrNull()
-                for (selector in selectors) {
-                    FLOAT_CLASS.matchEntire(selector)?.let {
-                        if (floating.size < MAX_FLOATING) {
-                            floating += it.groupValues[1]
-                            if (floater != null) floaters[it.groupValues[1]] = floater
-                        }
-                    }
-                }
-            }
             (decls["filter"] ?: decls["-webkit-filter"])?.let { filter ->
                 pageFilters.add(selectors, filter, "filter" in important || "-webkit-filter" in important)
             }
-            val hides = decls["display"] == "none"
+            val display = decls["display"]?.trim()?.lowercase()
             for (selector in selectors) {
-                flairs.add(selector, decls)
+                flairs.add(selector, decls, important)
+                if (floatCandidates.isNotEmpty()) {
+                    FLOAT_CLASS.matchEntire(selector)?.groupValues?.get(1)?.takeIf { it in floatCandidates }?.let { cls ->
+                        cascadeInto(
+                            floatDecls.getOrPut(cls) { LinkedHashMap() }, floatRanks.getOrPut(cls) { HashMap() },
+                            decls, important, selectorSpecificity(selector)
+                        )
+                    }
+                }
                 CLASS_EMOTE.matchEntire(selector)?.groupValues?.get(1)?.let { cls ->
                     if (cls in NOT_TEXT_CLASSES || NOT_TEXT_PREFIXES.any { cls.startsWith(it) }) return@let
                     val into = classEmotes[cls] ?: if (classEmotes.size < MAX_CLASS_FX) LinkedHashMap<String, String>().also { classEmotes[cls] = it } else return@let
-                    // Moved to the end, so a later shorthand or longhand is the later one.
-                    for ((prop, value) in decls) { into.remove(prop); into[prop] = value }
+                    cascadeInto(into, classEmotesRanks.getOrPut(cls) { HashMap() }, decls, important, selectorSpecificity(selector))
                 }
-                // A class laid out as a box, or within a line, whatever its tag.
-                decls["display"]?.trim()?.lowercase()?.let { display ->
-                    LINE_CLASS.matchEntire(selector)?.groupValues?.get(1)?.let { cls ->
-                        when (display) {
-                            in BOX_DISPLAYS -> if (lineClasses.size < MAX_LINE_CLASSES) { lineClasses += cls; inlineClasses -= cls }
-                            in INLINE_DISPLAYS -> if (inlineClasses.size < MAX_LINE_CLASSES) { inlineClasses += cls; lineClasses -= cls }
-                        }
+                if (display != null) {
+                    val rank = selectorSpecificity(selector) + if ("display" in important) IMPORTANT_RANK else 0
+                    // A class laid out as a box, or within a line, whatever its tag.
+                    if (display in BOX_DISPLAYS || display in INLINE_DISPLAYS) {
+                        LINE_CLASS.matchEntire(selector)?.groupValues?.get(1)?.let { lineDisplay.set(it, display, rank) }
                     }
-                }
-                if (hides) {
                     HIDDEN_KIND.matchEntire(selector)?.groupValues?.get(1)?.let { cls ->
-                        if (!cls.startsWith("chat-msg-") && hiddenKinds.size < MAX_HIDDEN) hiddenKinds += cls
+                        if (!cls.startsWith("chat-msg-")) kindDisplay.set(cls, display, rank)
                     }
-                    if (emoteLimits.size < MAX_EMOTE_LIMITS) emoteLimitOf(selector)?.let(emoteLimits::add)
+                    emoteLimitOf(selector)?.let { limitDisplay.set(it, display, rank) }
                     HIDDEN_IMAGE.matchEntire(selector)?.let { m ->
-                        resolveMediaUrl(m.groupValues[2]).takeIf { it.isNotEmpty() && hiddenImages.size < MAX_HIDDEN }?.let(hiddenImages::add)
+                        resolveMediaUrl(m.groupValues[2]).takeIf { it.isNotEmpty() }?.let { imageDisplay.set(it, display, rank) }
                     }
-                    HIDDEN_MESSAGES_FROM.matchEntire(selector)?.let { m ->
-                        if (hiddenNames.size < MAX_HIDDEN) hiddenNames += m.groupValues[1]
-                    }
+                    HIDDEN_MESSAGES_FROM.matchEntire(selector)?.let { m -> nameDisplay.set(m.groupValues[1], display, rank) }
                     HIDDEN_MESSAGES_STARTING.matchEntire(selector)?.let { m ->
-                        if (m.groupValues[2].isNotEmpty() && hiddenPrefixes.size < MAX_HIDDEN) hiddenPrefixes += m.groupValues[2]
+                        if (m.groupValues[2].isNotEmpty()) prefixDisplay.set(m.groupValues[2], display, rank)
                     }
                 }
-                MOD_SELF.matchEntire(selector)?.let { self.getOrPut(it.groupValues[1]) { LinkedHashMap() }.putAll(decls) }
-                MOD_NEXT.matchEntire(selector)?.let { next.getOrPut(it.groupValues[1]) { LinkedHashMap() }.putAll(decls) }
-                MOD_NEXT_NEXT.matchEntire(selector)?.let { nextNext.getOrPut(it.groupValues[1]) { LinkedHashMap() }.putAll(decls) }
+                MOD_SELF.matchEntire(selector)?.let {
+                    val name = it.groupValues[1]
+                    cascadeInto(self.getOrPut(name) { LinkedHashMap() }, selfRanks.getOrPut(name) { HashMap() }, decls, important, selectorSpecificity(selector))
+                }
+                MOD_NEXT.matchEntire(selector)?.let {
+                    val name = it.groupValues[1]
+                    cascadeInto(next.getOrPut(name) { LinkedHashMap() }, nextRanks.getOrPut(name) { HashMap() }, decls, important, selectorSpecificity(selector))
+                }
+                MOD_NEXT_NEXT.matchEntire(selector)?.let {
+                    val name = it.groupValues[1]
+                    cascadeInto(nextNext.getOrPut(name) { LinkedHashMap() }, nextNextRanks.getOrPut(name) { HashMap() }, decls, important, selectorSpecificity(selector))
+                }
                 NAME_CLASS.matchEntire(selector)?.let { m ->
                     decls["color"]?.let(::parseColor)?.let { color ->
-                        // As the website's cascade: !important (or set on
-                        // the name in chat itself) beats CyTube's own
-                        // colour, and a later plain one doesn't undo it.
-                        val bit = NameColors.classBit(m.groupValues[1])
+                        // As the website's cascade: of the channel's rules,
+                        // the one that holds most strongly (!important, then
+                        // the more specific, then the later); it beats
+                        // CyTube's own colour if !important too, or set on
+                        // the name in chat itself.
+                        val cls = m.groupValues[1]
+                        val bit = NameColors.classBit(cls)
                         val wins = "color" in important || m.groupValues[2].isNotEmpty()
-                        if (wins || (overriding and bit) == 0) {
-                            colors[m.groupValues[1]] = color
-                            if (wins) overriding = overriding or bit
+                        val rank = selectorSpecificity(selector) + if ("color" in important) IMPORTANT_RANK else 0
+                        val now = colorRanks[cls]
+                        if (now == null || rank >= now) {
+                            colors[cls] = color
+                            colorRanks[cls] = rank
+                            overriding = if (wins) overriding or bit else overriding and bit.inv()
                         }
                     }
                 }
                 if (selector == ".channel-emote" || selector == "img.channel-emote") {
-                    decls["max-height"]?.let(::px)?.takeIf { it > 0f }?.let { baseEmotePx = it }
+                    decls["max-height"]?.let(::px)?.takeIf { it > 0f }?.let {
+                        val rank = selectorSpecificity(selector) + if ("max-height" in important) IMPORTANT_RANK else 0
+                        if (rank >= baseEmoteRank) { baseEmotePx = it; baseEmoteRank = rank }
+                    }
                 }
             }
         }
+        // Fixed to the screen and moving for ever: decoration, not text.
+        for ((cls, decls) in floatDecls) {
+            if (floating.size >= MAX_FLOATING) break
+            val floats = decls["position"]?.trim()?.lowercase() == "fixed" &&
+                FLOAT_ANIMATION_PROPS.any { decls[it]?.contains("infinite", ignoreCase = true) == true }
+            if (!floats) continue
+            floating += cls
+            runCatching { floaterOf(decls) }.getOrNull()?.let { floaters[cls] = it }
+        }
+        val none: (String) -> Boolean = { it == "none" }
+        val hiddenImages = imageDisplay.keysWhere(none)
+        val hiddenNames = nameDisplay.keysWhere(none)
+        val hiddenPrefixes = prefixDisplay.keysWhere(none)
+        val emoteLimits = limitDisplay.keysWhere(none)
+        val hiddenKinds = kindDisplay.keysWhere(none)
+        val lineClasses = lineDisplay.keysWhere { it in BOX_DISPLAYS }
+        val inlineClasses = lineDisplay.keysWhere { it in INLINE_DISPLAYS }
         val modifiers = HashMap<String, EmoteModifier>()
         for (name in self.keys + next.keys) {
             if (name in modifiers) continue
@@ -1163,13 +1245,13 @@ private class CssReader(
      */
     private fun textLooks(vars: Map<String, String>): Map<String, TextLook> {
         val byClass = LinkedHashMap<String, LinkedHashMap<String, String>>()
-        for ((selectors, decls) in rules) {
+        val ranksByClass = HashMap<String, MutableMap<String, Int>>()
+        for ((selectors, decls, important) in rules) {
             for (selector in selectors) {
                 val name = TEXT_CLASS.matchEntire(selector)?.groupValues?.get(1) ?: continue
                 if (name in NOT_TEXT_CLASSES || NOT_TEXT_PREFIXES.any { name.startsWith(it) }) continue
                 val into = byClass[name] ?: if (byClass.size < MAX_TEXT_LOOKS) LinkedHashMap<String, String>().also { byClass[name] = it } else continue
-                // Moved to the end, so a later shorthand or longhand is the later one.
-                for ((prop, value) in decls) { into.remove(prop); into[prop] = value }
+                cascadeInto(into, ranksByClass.getOrPut(name) { HashMap() }, decls, important, selectorSpecificity(selector))
             }
         }
         val looks = HashMap<String, TextLook>()
@@ -1184,6 +1266,21 @@ private class CssReader(
      *  snow: its slow animation the fall, one that moves it sideways or
      *  turns it the sway (see Floater). Within sensible bounds, whatever the
      *  CSS says. */
+    /** Classes a rule fixes to the screen or sets moving for ever: those
+     *  whose rules [read] merges to see whether they float. */
+    private fun floatCandidates(): Set<String> {
+        val out = HashSet<String>()
+        for ((selectors, decls) in rules) {
+            val fixed = decls["position"]?.trim()?.lowercase() == "fixed"
+            if (!fixed && FLOAT_ANIMATION_PROPS.none { decls[it]?.contains("infinite", ignoreCase = true) == true }) continue
+            for (selector in selectors) {
+                if (out.size >= MAX_FLOAT_CANDIDATES) return out
+                FLOAT_CLASS.matchEntire(selector)?.let { out += it.groupValues[1] }
+            }
+        }
+        return out
+    }
+
     private fun floaterOf(decls: Map<String, String>): Floater {
         // Its animations, by name and length: the shorthand's, or the
         // longhands' lists.
@@ -1351,7 +1448,7 @@ private class CssReader(
             val brace = text.indexOf('{', i)
             if (brace < 0 || brace >= to) break
             val close = text.indexOf('}', brace).let { if (it < 0 || it > to) to else it }
-            val selectors = text.substring(i, brace).split(',')
+            val selectors = selectorList(text.substring(i, brace))
                 .filter { it.length <= MAX_SELECTOR_CHARS }
                 .map(::normalizeSelector).filter { it.isNotEmpty() }
             val (decls, important) = declarationsAndImportance(text.substring(brace + 1, close))
@@ -1485,6 +1582,66 @@ private const val MIN_ANIMATION_MS = 50L
 private const val MAX_ANIMATION_MS = 3_600_000L
 private const val MAX_DELAY_MS = 60_000L
 
+/**
+ * One rule's [decls] ([important]: those of them that are !important; its
+ * selector's [specificity], see selectorSpecificity) added to [into], what
+ * earlier rules said about the same thing, as the cascade adds them: each in
+ * place of what was there unless that holds more strongly (!important, else
+ * a more specific selector), moved to the end (a later shorthand or longhand
+ * is the later one). [ranks] is how strongly each of [into]'s holds, kept up
+ * to date.
+ */
+internal fun cascadeInto(
+    into: MutableMap<String, String>,
+    ranks: MutableMap<String, Int>,
+    decls: Map<String, String>,
+    important: Set<String>,
+    specificity: Int
+) {
+    for ((prop, value) in decls) {
+        val rank = specificity + if (prop in important) IMPORTANT_RANK else 0
+        val now = ranks[prop]
+        if (now != null && rank < now) continue
+        into.remove(prop)
+        into[prop] = value
+        ranks[prop] = rank
+    }
+}
+
+/** [css] with any rule or block it leaves open closed, so text after it
+ *  isn't read as part of it. */
+private fun closedOff(css: String): String {
+    var depth = 0
+    var quote = 0.toChar()
+    for (c in css) {
+        when {
+            quote != 0.toChar() -> if (c == quote) quote = 0.toChar()
+            c == '"' || c == '\'' -> quote = c
+            c == '{' -> depth++
+            c == '}' -> if (depth > 0) depth--
+        }
+    }
+    if (depth == 0 && quote == 0.toChar()) return css
+    return buildString {
+        append(css)
+        if (quote != 0.toChar()) append(quote)
+        repeat(depth) { append('}') }
+    }
+}
+
+/** [css]'s relative url(…)s made absolute against [base], its own address. */
+private fun absoluteUrls(css: String, base: String?): String {
+    if (base == null || "url(" !in css.lowercase()) return css
+    val root = runCatching { java.net.URI(base) }.getOrNull() ?: return css
+    return CSS_URL.replace(css) { m ->
+        val raw = m.groupValues[2].trim()
+        val relative = raw.isNotEmpty() && !raw.startsWith("#") && !raw.startsWith("//") &&
+            !Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(raw)
+        if (!relative) m.value
+        else runCatching { "url(\"" + root.resolve(raw).toString() + "\")" }.getOrDefault(m.value)
+    }
+}
+
 /** The CSS with its comments taken out (an unclosed one runs to the end). */
 private fun stripComments(css: String): String {
     val out = StringBuilder(css.length)
@@ -1545,6 +1702,7 @@ private val FLOAT_ANIMATION_PROPS = listOf(
     "animation", "-webkit-animation", "animation-iteration-count", "-webkit-animation-iteration-count"
 )
 private const val MAX_FLOATING = 50
+private const val MAX_FLOAT_CANDIDATES = 300
 private const val DEFAULT_FALL_MS = 12_000L
 private const val MIN_FALL_MS = 3_000L
 private const val MAX_FALL_MS = 60_000L
@@ -1564,11 +1722,12 @@ private data class CssRule(
 /** A picture by its address: img[src="…"], .channel-emote[src='…']. */
 private val HIDDEN_IMAGE = Regex("""^(?:img)?(?:\.channel-emote)?\[src=(["'])(.+?)\1]$""")
 
-/** A chat message by its sender's name, exactly: .chat-msg-Name, div.chat-msg-Name. */
-private val HIDDEN_MESSAGES_FROM = Regex("""^(?:div)?\.chat-msg-([^\s.:#\[\]>+~(),]+)$""")
+/** A chat message by its sender's name, exactly: .chat-msg-Name,
+ *  div.chat-msg-Name, #messagebuffer .chat-msg-Name. */
+private val HIDDEN_MESSAGES_FROM = Regex("""^(?:#messagebuffer[ >])?(?:div)?\.chat-msg-([^\s.:#\[\]>+~(),]+)$""")
 
 /** Chat messages from every name starting with one: div[class^='chat-msg-Spam']. */
-private val HIDDEN_MESSAGES_STARTING = Regex("""^(?:div)?\[class\^=(["'])chat-msg-(.*?)\1]$""")
+private val HIDDEN_MESSAGES_STARTING = Regex("""^(?:#messagebuffer[ >])?(?:div)?\[class\^=(["'])chat-msg-(.*?)\1]$""")
 
 /** Selectors that set the page's background on CyTube's channel page:
  *  body > #wrap > #mainpage. */
@@ -2021,7 +2180,7 @@ internal fun declarations(body: String): Map<String, String> = declarationsAndIm
 internal fun declarationsAndImportance(body: String): Pair<Map<String, String>, Set<String>> {
     val out = LinkedHashMap<String, String>()
     var important: HashSet<String>? = null
-    for (decl in body.split(';')) {
+    for (decl in declarationList(body)) {
         val colon = decl.indexOf(':')
         if (colon <= 0) continue
         val prop = decl.substring(0, colon).trim().lowercase()
@@ -2041,6 +2200,34 @@ internal fun declarationsAndImportance(body: String): Pair<Map<String, String>, 
 }
 
 private val IMPORTANT = Regex("!\\s*important", RegexOption.IGNORE_CASE)
+
+/** [body]'s declarations: split at its semicolons, but not those in quotes
+ *  or brackets (url(data:image/png;base64,…), content: ";)"). A string ends
+ *  at the end of its line, as CSS ends an unclosed one. */
+private fun declarationList(body: String): List<String> {
+    if (body.indexOf('(') < 0 && body.indexOf('"') < 0 && body.indexOf('\'') < 0) return body.split(';')
+    val out = ArrayList<String>()
+    var depth = 0
+    var quote = 0.toChar()
+    var start = 0
+    var j = 0
+    while (j < body.length) {
+        val c = body[j]
+        when {
+            quote != 0.toChar() -> when (c) {
+                '\\' -> j++
+                quote, '\n' -> quote = 0.toChar()
+            }
+            c == '"' || c == '\'' -> quote = c
+            c == '(' -> depth++
+            c == ')' -> if (depth > 0) depth--
+            c == ';' && depth == 0 -> { out.add(body.substring(start, j)); start = j + 1 }
+        }
+        j++
+    }
+    out.add(body.substring(start))
+    return out
+}
 
 /** scale(1.5, 0.8) rotate(90deg) and the like, read left to right. */
 internal fun functions(value: String): List<CssFn> {

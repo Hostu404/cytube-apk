@@ -44,21 +44,22 @@ use out of it:
 
 * Playback stays in sync with the room, with an adjustable sync tolerance. Small drift is corrected by briefly speeding up or slowing down rather than jumping.
 * Native playback for YouTube, direct files, HLS, Google Drive, Streamable and PeerTube
-* YouTube in the app's own player: it goes into picture-in-picture and has no YouTube ads. Live streams, and any video the app can't get this way or that doesn't start, play in YouTube's own embedded player instead, by themselves. To always use YouTube's own player, turn off **Use native player for YouTube** in Settings
+* YouTube in the app's own player, with picture-in-picture and no YouTube ads. Live streams, and videos it can't get or that don't start, play in YouTube's embedded player instead, by themselves; turn off **Use native player for YouTube** in Settings to always use that
 * Embedded playback for Dailymotion, Vimeo, Odysee, custom embeds (such as 8chan) and YouTube's live streams — the video plays inside the app while chat, playlist and sync stay native
 * Compatibility View (the full CyTube page) as a fallback for sources neither can handle, such as Twitch
 * Plays DTS, Dolby Digital and Dolby TrueHD audio (common in film rips) even on devices that can't decode it themselves, using built-in FFmpeg decoders
 * For videos offered in several qualities, picks one your connection can handle, steps down if playback stalls and back up when it can
 * Turn off "stay in sync" to watch your own picks from the playlist without affecting anyone else; it moves on to your next pick when one finishes
-* Subtitles: the **CC** button turns on a video's subtitles and picks between them — a custom manifest's subtitle files, a Google Drive video's, YouTube's captions in your phone's language and English, or ones inside the stream. They stay off until you turn them on, and stay on for the next video once you have
+* Subtitles: the **CC** button turns on and picks a video's subtitles (a custom manifest's files, a Google Drive video's, YouTube's captions in your language and English, or the stream's own). Off until you turn them on, then on for the next video too
 * Fullscreen and mute toggle
 * Lights down (phone): **Lights down** in the ⋮ menu dims everything around the video. Touch the screen to lift them a little for a moment; everything still works while dimmed
-* Background play (phone): leave the app or turn the screen off and what's playing carries on, in the app's own player and in embeds alike (YouTube, 8chan streams and the rest), with no notification. A YouTube embed moves on to the room's next YouTube video in the background too. It lasts as long as Android lets the app run, which on some phones is only a few minutes
+* Background play (phone): leave the app or turn the screen off and what's playing carries on, embeds included, with no notification (a YouTube embed even moves on to the room's next YouTube video). It lasts as long as Android lets the app run, on some phones only a few minutes
 
 ### Chat
 
 * Real-time chat with custom channel emotes
 * Messages that mention your name are highlighted
+* Drink calls: a moderator's `/d` stands out in an amber box (an amber edge over video), with the channel's drink count above the chat
 * Private messages (phone): tap a PM's name to reply, or the mail icon in the user list to start one
 * Ignore: the block symbol by a name in the user list hides that person's chat and private messages, including what they've already said. Only you can tell. Unignore them there, or under **Ignored users** in Settings (phone)
 * Tap an emote in chat to reuse it
@@ -83,8 +84,9 @@ The channel's chat over fullscreen video, down one side, and fully usable: scrol
 * Browse and join channels, with favorites and recently joined
 * Add videos to the playlist from a link (phone), with **Play next** if the channel allows it. Links from your phone's share sheet work as they are: YouTube mobile, Shorts and `youtu.be` links, links pasted with a title around them, and short links like `t.co`
 * Vote in polls; results stay visible after a poll closes
-* User list, channel notice, password-protected channels and guest access
-* The user list shows names in the channel's own rank colours
+* User list, password-protected channels and guest access
+* The channel notice, pictures and emotes included: each at the size the channel gave it, never wider than the notice, and loaded at the size shown, so even a notice full of them stays light
+* The channel's own style, read from its CSS as on the website and updated as soon as the channel changes it: staff and per-person name colours (in chat and the user list), name flair such as a 🎂 by someone's name on their birthday, chat text styles and glows, a black-and-white or tinted chat during events, falling snow, emote effects and emote limits, and messages the channel hides
 * The channel page uses CyTube's familiar Slate greys, toned down for comfortable viewing
 * Tap the channel name to refresh chat and playback
 * Opens `cytu.be/r/<channel>` links straight into the app
@@ -121,17 +123,12 @@ There's no Play Store or Amazon Appstore listing — this is a hobby project, di
 
 ## Privacy & Security
 
-Your password is sent once, directly to your CyTube server, the same way the CyTube website logs in — it is never written to disk. Of your login, the app keeps only the signed session cookie the server returns: if you choose to stay logged in it's saved encrypted on your device, otherwise it's kept in memory until the app closes. If you open Compatibility View, the cookie is also given to Android's WebView so the CyTube page there (and its chat) is logged in too. WebView keeps it in its own cookie store, which it saves on the device unencrypted, as a browser does: so if you didn't choose to stay logged in, the app takes it back out of WebView the next time it starts, and WebView's data isn't carried over when you move to a new phone.
-
-Logging out removes the cookie from the app and from WebView. CyTube has no way for an app to end a session on the server, so a copy of the cookie stays valid until it expires or you change your password.
-
-The app also keeps the `ip-session` cookie CyTube gives anyone who opens a channel page: your IP address and when the server first saw it, signed by the server. The app shows it when joining a channel, so a channel that makes new visitors wait before they can chat or post links counts that wait from your first visit, instead of starting it again on every reconnect. It isn't tied to your account, so it stays when you log out.
-
-Channels can style their page with their own CSS and scripts. The app reads a channel's CSS as plain data, for emote effects, name colours, chat text styles and its background picture, and it never runs a channel's scripts (it only reads them for a background picture or the stylesheets they add). On a phone it also fetches the stylesheets a channel imports or links, and, with **Channel backgrounds** on in Settings (the default), loads the channel's background picture: the same requests the channel's own page makes in a browser. Nothing else the CSS links to is loaded.
-
-To play YouTube in its own player, the app opens a YouTube video's page once in a while (reading only the start of it), as a browser would, and sends the visitor cookies and visitor ID YouTube gives it with its requests for streams, as yt-dlp does. They're anonymous, kept in memory only for the app's own requests to YouTube, and gone when the app closes; YouTube's embedded player keeps its own cookies, as before.
-
-Nothing a channel links to can make the app connect to your own network: videos (and wherever they redirect), PeerTube instances, emotes, stylesheets and embedded players are all refused if they point at your router, a NAS, another device at home, or the phone itself. A proxy your phone is set to use still works wherever it is. This also means a video on a server in your own home network won't play in the app.
+* **Your login.** Your password goes once, straight to your CyTube server, and is never stored. The app keeps only the session cookie it gets back: encrypted on the device if you stay logged in, otherwise in memory until the app closes. CyTube can't end a session from an app, so after you log out the server still accepts that cookie until it expires or you change your password.
+* **Compatibility View** gets the cookie too, and Android's WebView saves it unencrypted, as a browser does. If you didn't stay logged in, the app takes it back out on its next start; logging out removes it as well.
+* **The `ip-session` cookie** CyTube gives every visitor is kept, so a channel's wait for new visitors counts from your first visit rather than every reconnect. It holds your IP address and isn't tied to your account.
+* **Channels.** Their CSS is only read, and their scripts are never run. The app loads only what the channel's own page would: its stylesheets, its background picture (**Channel backgrounds** in Settings), the pictures its CSS puts by names and the pictures in its notice.
+* **YouTube.** The app's own player uses the anonymous visitor cookies YouTube hands out, as yt-dlp does, kept in memory only.
+* **Your home network is off limits.** Nothing a channel links to can make the app connect to your router, a NAS, other devices at home or the phone itself (a proxy you use still works), so a video hosted on your home network won't play.
 
 The full source code is in this repository for anyone to inspect.
 
@@ -144,6 +141,7 @@ The full source code is in this repository for anyone to inspect.
 * Odysee videos need a tap on their play button to start, and don't follow the leader skipping to a new point until you rejoin the channel.
 * If you switch channels very quickly, CyTube may briefly refuse the connection ("Too many connections from your network"); the app waits a few seconds and connects again by itself.
 * YouTube in the app's own player works only as long as YouTube keeps handing out streams the way the app asks for them. When it stops, YouTube videos play in YouTube's own embedded player, as they did before.
+* A channel's CSS is followed for the looks listed under Channels, not in full: its page layout, the fonts it loads and its screen-size (`@media`) rules are left out.
 
 The app is actively being developed, so behaviour may change between releases.
 
@@ -181,9 +179,9 @@ Release builds are signed only if you add a `keystore.properties` file (see `key
 
 ### YouTube in the app's own player
 
-The app asks YouTube's player API for a video's HLS stream the way [yt-dlp](https://github.com/yt-dlp/yt-dlp) does when it can't run YouTube's JavaScript: saying it's one of YouTube's own apps (a "client"). Which client, and the details it sends, come from [`youtube-clients.json`](youtube-clients.json), which the app reads from this repository at most twice a day and keeps a copy of (with the values it was built with as a fallback). The **YouTube clients** workflow keeps that file up to date: once a day it installs the latest yt-dlp, copies the clients yt-dlp currently uses without JavaScript or a token, and commits the file only when they change. yt-dlp runs in a job of its own that can't change the repository; a second job, which runs nothing it downloads, checks what yt-dlp found against the app's own rules and commits only that file. If yt-dlp's data isn't as expected, the run fails and leaves the file alone, and GitHub emails you. If yt-dlp has no such client any more, the file turns YouTube in the app's own player off.
+The app asks YouTube's player API for a video's HLS stream the way [yt-dlp](https://github.com/yt-dlp/yt-dlp) does without YouTube's JavaScript: as one of YouTube's own apps (a "client"). Which client, and what it sends, come from [`youtube-clients.json`](youtube-clients.json), which the app reads from this repository at most twice a day and keeps a copy of (falling back to the values it was built with). The **YouTube clients** workflow updates it daily from the latest yt-dlp, committing only when the clients change. yt-dlp runs in a job that can't change the repository; a second job, which runs nothing it downloads, checks the result against the app's own rules and commits only that file. If yt-dlp's data isn't as expected, the run fails, leaves the file alone and GitHub emails you; if yt-dlp has no such client any more, the file turns the feature off.
 
-To turn it off yourself, set `"enabled"` to `false` in the file on GitHub; phones pick it up within 12 hours, and the workflow leaves it off until you set it back to `true`. Either way, a video that can't be played natively plays in YouTube's embedded player, and after three in a row the app stops trying for an hour. Search Logcat for `CyTubeYouTube` to see why a video fell back.
+To turn it off yourself, set `"enabled"` to `false` in the file on GitHub: phones pick it up within 12 hours, and the workflow leaves it off until you set it back to `true`. A video that can't play natively plays in YouTube's embedded player, and after three in a row the app stops trying for an hour. Search Logcat for `CyTubeYouTube` to see why a video fell back.
 
 ---
 

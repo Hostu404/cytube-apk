@@ -316,6 +316,9 @@ class CyTubeClient(
         s.on("usercount") { args ->
             (args.firstOrNull() as? Number)?.let { emit(CyTubeEvent.UserCount(it.toInt())) }
         }
+        s.on("drinkCount") { args ->
+            (args.firstOrNull() as? Number)?.let { emit(CyTubeEvent.DrinkCount(it.toInt())) }
+        }
         s.on("setLeader") { args ->
             val n = (args.firstOrNull() as? String)?.ifBlank { null }
             leaderName = n

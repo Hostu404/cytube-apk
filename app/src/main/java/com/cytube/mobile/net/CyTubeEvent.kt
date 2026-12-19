@@ -57,6 +57,10 @@ sealed interface CyTubeEvent {
     data class UserJoined(val user: ChannelUser) : CyTubeEvent
     data class UserLeft(val name: String) : CyTubeEvent
     data class UserCount(val count: Int) : CyTubeEvent
+
+    /** Drink calls since this video started (a moderator's /d), as the
+     *  server counts them; 0 when there are none. */
+    data class DrinkCount(val count: Int) : CyTubeEvent
     /** setUserMeta carries only a user's status flags — never their rank. */
     data class UserAfkChanged(val name: String, val afk: Boolean) : CyTubeEvent
     data class UserRankChanged(val name: String, val rank: Double) : CyTubeEvent

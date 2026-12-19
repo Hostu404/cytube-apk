@@ -72,106 +72,141 @@ class NameFlairs internal constructor(
     }
 }
 
-/** Gathers one stylesheet's name flair, rule by rule, later ones winning. */
+/**
+ * Gathers name flair from the channel's rules, merged as the website's
+ * cascade merges them: per property and per place (the name, its ::before
+ * and ::after, the line's ::before, their messages' text), what's set most
+ * strongly wins (!important, then the more specific selector, then the
+ * later rule), whichever rules it came from; so a flair's picture in one
+ * rule and its size in another still make one flair. Rules for everyone
+ * whose name starts so ([class^="chat-msg-Bot"]) count towards each name
+ * they reach: a person's own rule changes only what it sets.
+ */
 internal class NameFlairReader {
-    private class Draft {
-        var lineBefore: List<FlairPart>? = null
-        var nameBefore: List<FlairPart>? = null
-        var nameAfter: List<FlairPart>? = null
-        var hidesName = false
-        /** What the rules for the name itself say, later ones last. */
-        var lookDecls: LinkedHashMap<String, String>? = null
-        /** And those for their messages' text. */
-        var messageDecls: LinkedHashMap<String, String>? = null
-    }
+    /** One rule's say on one [slot] of a name: the [seq]th rule read. */
+    private class Said(
+        val seq: Int,
+        val slot: Int,
+        val decls: Map<String, String>,
+        val important: Set<String>,
+        val specificity: Int
+    )
+
+    private val byName = LinkedHashMap<String, MutableList<Said>>()
+    private val byPrefix = LinkedHashMap<String, MutableList<Said>>()
 
     /** The user list's, by name: .userlist-Name and its ::before, ::after. */
-    private val listByName = LinkedHashMap<String, Draft>()
+    private val listByName = LinkedHashMap<String, MutableList<Said>>()
+    private var seq = 0
+    private var kept = 0
 
-    private val byName = LinkedHashMap<String, Draft>()
-    private val byPrefix = LinkedHashMap<String, Draft>()
-
-    fun add(selector: String, decls: Map<String, String>) {
+    /** A rule's [selector], with its [decls] ([important]: those of them
+     *  that are !important). */
+    fun add(selector: String, decls: Map<String, String>, important: Set<String> = emptySet()) {
+        seq++
         val m = FLAIR.matchEntire(selector)
         if (m != null) {
-            val parts = flairParts(decls) ?: return
-            val draft = draftFor(m.groupValues[1], m.groupValues[2]) ?: return
             val onName = m.groupValues[3].isNotEmpty()
-            when {
+            val slot = when {
                 // After the whole message: nowhere near the name.
-                m.groupValues[4] == "after" -> if (onName) draft.nameAfter = parts
-                onName -> draft.nameBefore = parts
-                else -> draft.lineBefore = parts
+                m.groupValues[4] == "after" -> if (onName) SLOT_AFTER else return
+                onName -> SLOT_BEFORE
+                else -> SLOT_LINE_BEFORE
             }
+            keep(listFor(m.groupValues[1], m.groupValues[2]), slot, selector, decls, important)
             return
-        }
-        if (decls["display"] == "none") {
-            HIDDEN_NAME.matchEntire(selector)?.let { h -> draftFor(h.groupValues[1], "")?.hidesName = true }
         }
         NAME_LOOK.matchEntire(selector)?.let { l ->
-            val draft = draftFor(l.groupValues[1], l.groupValues[2]) ?: return
-            val into = draft.lookDecls ?: LinkedHashMap<String, String>().also { draft.lookDecls = it }
-            moveIn(into, decls)
+            keep(listFor(l.groupValues[1], l.groupValues[2]), SLOT_LOOK, selector, decls, important)
             return
         }
-        MESSAGE_LOOK.matchEntire(selector)?.let { m ->
-            val draft = draftFor(m.groupValues[1], m.groupValues[2]) ?: return
-            val into = draft.messageDecls ?: LinkedHashMap<String, String>().also { draft.messageDecls = it }
-            moveIn(into, decls)
+        MESSAGE_LOOK.matchEntire(selector)?.let { l ->
+            keep(listFor(l.groupValues[1], l.groupValues[2]), SLOT_MESSAGE, selector, decls, important)
             return
         }
         USER_LIST_NAME.matchEntire(selector)?.let { u ->
             val name = u.groupValues[1]
-            val draft = listByName[name] ?: if (listByName.size < MAX_FLAIR_NAMES) Draft().also { listByName[name] = it } else return
-            when (u.groupValues[2]) {
-                "before" -> flairParts(decls)?.let { draft.nameBefore = it }
-                "after" -> flairParts(decls)?.let { draft.nameAfter = it }
-                else -> moveIn(draft.lookDecls ?: LinkedHashMap<String, String>().also { draft.lookDecls = it }, decls)
+            val list = listByName[name]
+                ?: if (listByName.size < MAX_FLAIR_NAMES) ArrayList<Said>().also { listByName[name] = it } else null
+            val slot = when (u.groupValues[2]) {
+                "before" -> SLOT_BEFORE
+                "after" -> SLOT_AFTER
+                else -> SLOT_LOOK
             }
+            keep(list, slot, selector, decls, important)
         }
     }
 
-    /** [decls] into [into], each moved to the end, so a later shorthand or
-     *  longhand is the later one. */
-    private fun moveIn(into: LinkedHashMap<String, String>, decls: Map<String, String>) {
-        for ((prop, value) in decls) { into.remove(prop); into[prop] = value }
-    }
-
-    /** The user list's flair and looks, read as [read]'s. */
-    fun readUserList(lookOf: (Map<String, String>) -> TextLook? = { null }): NameFlairs {
-        val names = HashMap<String, NameFlair>()
-        for ((name, draft) in listByName) flairOf(draft, lookOf)?.let { names[name] = it }
-        return if (names.isEmpty()) NameFlairs.NONE else NameFlairs(names, emptyList())
-    }
-
-    private fun draftFor(name: String, prefix: String): Draft? = when {
-        name.isNotEmpty() -> byName[name] ?: if (byName.size < MAX_FLAIR_NAMES) Draft().also { byName[name] = it } else null
-        prefix.isNotEmpty() -> byPrefix[prefix] ?: if (byPrefix.size < MAX_FLAIR_NAMES) Draft().also { byPrefix[prefix] = it } else null
+    private fun listFor(name: String, prefix: String): MutableList<Said>? = when {
+        name.isNotEmpty() -> byName[name] ?: if (byName.size < MAX_FLAIR_NAMES) ArrayList<Said>().also { byName[name] = it } else null
+        prefix.isNotEmpty() -> byPrefix[prefix] ?: if (byPrefix.size < MAX_FLAIR_NAMES) ArrayList<Said>().also { byPrefix[prefix] = it } else null
         else -> null
+    }
+
+    private fun keep(list: MutableList<Said>?, slot: Int, selector: String, decls: Map<String, String>, important: Set<String>) {
+        if (list == null || kept >= MAX_FLAIR_RULES) return
+        kept++
+        list.add(Said(seq, slot, decls, important, selectorSpecificity(selector)))
     }
 
     /** [lookOf] reads the rules for a name itself as a TextLook, as the
      *  stylesheet's own text looks are read. */
     fun read(lookOf: (Map<String, String>) -> TextLook? = { null }): NameFlairs {
+        val prefixes = byPrefix.keys.toList()
         val names = HashMap<String, NameFlair>()
-        for ((name, draft) in byName) flairOf(draft, lookOf)?.let { names[name] = it }
+        for ((name, own) in byName) {
+            val reaching = prefixes.filter { name.startsWith(it) }
+            val flair = flairOf(slots(own, reaching.map(byPrefix::getValue)), lookOf, hides = true)
+            when {
+                flair != null -> names[name] = flair
+                // Their own rules undid all of everyone else's: still theirs,
+                // so it stays undone.
+                reaching.isNotEmpty() -> names[name] = NameFlair()
+            }
+        }
         // Longest first: the most particular one wins, as the later, more
-        // specific rule would.
-        val prefixes = byPrefix.entries.sortedByDescending { it.key.length }
-            .mapNotNull { (prefix, draft) -> flairOf(draft, lookOf)?.let { prefix to it } }
-        return if (names.isEmpty() && prefixes.isEmpty()) NameFlairs.NONE else NameFlairs(names, prefixes)
+        // specific rule would; each with the shorter ones' rules, which
+        // reach the same names.
+        val byStart = prefixes.sortedByDescending { it.length }.mapNotNull { p ->
+            val shorter = prefixes.filter { it != p && p.startsWith(it) }.map(byPrefix::getValue)
+            flairOf(slots(byPrefix.getValue(p), shorter), lookOf, hides = true)?.let { p to it }
+        }
+        return if (names.isEmpty() && byStart.isEmpty()) NameFlairs.NONE else NameFlairs(names, byStart)
     }
 
-    private fun flairOf(d: Draft, lookOf: (Map<String, String>) -> TextLook?): NameFlair? {
-        val look = d.lookDecls?.let(lookOf)
-        val messageLook = d.messageDecls?.let(lookOf)
+    /** The user list's flair and looks, read as [read]'s. */
+    fun readUserList(lookOf: (Map<String, String>) -> TextLook? = { null }): NameFlairs {
+        val names = HashMap<String, NameFlair>()
+        for ((name, own) in listByName) flairOf(slots(own, emptyList()), lookOf, hides = false)?.let { names[name] = it }
+        return if (names.isEmpty()) NameFlairs.NONE else NameFlairs(names, emptyList())
+    }
+
+    /** What [own] and [more] say, merged slot by slot as the cascade
+     *  merges them. */
+    private fun slots(own: List<Said>, more: List<List<Said>>): List<Map<String, String>> {
+        val all = if (more.isEmpty()) own else (own + more.flatten()).sortedBy { it.seq }
+        val decls = List(SLOTS) { LinkedHashMap<String, String>() }
+        val ranks = List(SLOTS) { HashMap<String, Int>() }
+        for (s in all) cascadeInto(decls[s.slot], ranks[s.slot], s.decls, s.important, s.specificity)
+        return decls
+    }
+
+    private fun flairOf(
+        slots: List<Map<String, String>>,
+        lookOf: (Map<String, String>) -> TextLook?,
+        hides: Boolean
+    ): NameFlair? {
+        val lookDecls = slots[SLOT_LOOK]
+        val look = lookDecls.takeIf { it.isNotEmpty() }?.let(lookOf)
+        val messageLook = slots[SLOT_MESSAGE].takeIf { it.isNotEmpty() }?.let(lookOf)
         // The app puts its own space between a name and its flair.
         fun trimmed(parts: List<FlairPart>) = parts.mapNotNull { p ->
             if (p is FlairPart.Text) p.text.trim().takeIf { it.isNotEmpty() }?.let { p.copy(text = it) } else p
         }
-        val before = trimmed(d.lineBefore.orEmpty() + d.nameBefore.orEmpty())
-        val after = trimmed(d.nameAfter.orEmpty())
-        if (d.hidesName) {
+        fun partsOf(decls: Map<String, String>) = if (decls.isEmpty()) emptyList() else flairParts(decls).orEmpty()
+        val before = trimmed(partsOf(slots[SLOT_LINE_BEFORE]) + partsOf(slots[SLOT_BEFORE]))
+        val after = trimmed(partsOf(slots[SLOT_AFTER]))
+        if (hides && lookDecls["display"]?.trim()?.lowercase() == "none") {
             // The website shows what's written round the hidden name in its
             // place ("Other: ", as the name is written there itself).
             val text = (before + after).filterIsInstance<FlairPart.Text>().joinToString("") { it.text }
@@ -190,6 +225,17 @@ internal class NameFlairReader {
         return NameFlair(before, after, look = look, messageLook = messageLook)
     }
 }
+
+/** The places a rule can say something about a name (see NameFlairReader). */
+private const val SLOT_LOOK = 0
+private const val SLOT_MESSAGE = 1
+private const val SLOT_BEFORE = 2
+private const val SLOT_AFTER = 3
+private const val SLOT_LINE_BEFORE = 4
+private const val SLOTS = 5
+
+/** Rules about names kept, all told. */
+private const val MAX_FLAIR_RULES = 5_000
 
 /**
  * One person's (group 1) or everyone's whose name starts so (group 2)
@@ -210,11 +256,6 @@ private val NAME_LOOK = Regex(
     """^$MESSAGE""" +
         """(?:[ >](?:span(?::nth-child\(2\)|:nth-of-type\(2\))?[ >])?(?:strong\.username|\.username|strong)""" +
         """|[ >]span:nth-(?:child|of-type)\(2\))$"""
-)
-
-/** The name in one person's messages, hidden: .chat-msg-Name .username. */
-private val HIDDEN_NAME = Regex(
-    """^(?:#messagebuffer[ >])?(?:div)?\.chat-msg-([^\s.:#\[\]>+~(),"]+)(?::not\(\.consecutive\))?[ >](?:span[ >])?(?:strong\.username|\.username|strong)$"""
 )
 
 /** One person's messages (group 1), or everyone's whose name starts so

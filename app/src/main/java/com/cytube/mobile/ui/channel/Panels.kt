@@ -367,6 +367,8 @@ fun ChatPanel(
     /** Snow the channel makes fall over its page, drawn lightly behind the
      *  messages (see SnowLayer); null for none. Never over video. */
     snowfall: Snowfall? = null,
+    /** Drink calls since this video started (see DrinkBar); 0 hides it. */
+    drinkCount: Int = 0,
     /** Someone's messages in a row under their name once (Settings, phone
      *  only); off, each has its own name and time. */
     groupMessages: Boolean = false,
@@ -1083,6 +1085,7 @@ fun ChatPanel(
         }
     } else {
         Column(modifier.fillMaxSize()) {
+            if (drinkCount > 0) DrinkBar(drinkCount)
             messageList(Modifier.weight(1f).fillMaxWidth())
             HorizontalDivider()
             pmStrip()
@@ -1843,6 +1846,32 @@ private fun AnnotatedString.Builder.appendNameWithFlair(shown: String, flair: Na
     }
 }
 
+/** Drink calls in cytu.be's own drink colour (its default theme's). */
+private val DRINK_COLOR = Color(0xFFFF9900)
+
+/**
+ * The count of drink calls since this video started, as the website shows
+ * it above the chat while there are any: a moderator's /d in a drinking
+ * game. The server counts them, and starts again at 0 with each video.
+ */
+@Composable
+private fun DrinkBar(count: Int) {
+    Box(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .border(1.5.dp, DRINK_COLOR, RoundedCornerShape(8.dp))
+            .padding(vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            "🍺 " + if (count == 1) "1 drink" else "$count drinks",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = DRINK_COLOR
+        )
+    }
+}
+
 /** Marks the name at the start of a message over video (chatNamePrefix). */
 internal const val CHAT_NAME_TAG = "cp-name"
 
@@ -1977,6 +2006,8 @@ private fun ChatRow(
         mentionsMe -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
         else -> null
     }
+    // A moderator's drink call (/d): its kind, as the server marks it.
+    val isDrinkCall = msg.addClass == "drink"
     val rowModifier = when {
         // Over video: no band behind it. A slim bar in the sender's colour
         // down its outer edge instead, which the text lines up against; a
@@ -1985,9 +2016,10 @@ private fun ChatRow(
             val barColor = when {
                 msg.isPm -> MaterialTheme.colorScheme.tertiary
                 mentionsMe -> MaterialTheme.colorScheme.primary
+                isDrinkCall -> DRINK_COLOR
                 else -> nameColor
             }
-            val barWidth = if (msg.isPm || mentionsMe) HIGHLIGHT_BAR_WIDTH else SENDER_BAR_WIDTH
+            val barWidth = if (msg.isPm || mentionsMe || isDrinkCall) HIGHLIGHT_BAR_WIDTH else SENDER_BAR_WIDTH
             // A mention also has a blue wash from that edge, glowing brighter
             // for a moment as it comes in.
             val glow = if (mentionsMe) rememberMentionGlow(msg) else null
@@ -2019,6 +2051,10 @@ private fun ChatRow(
             .clip(RoundedCornerShape(8.dp))
             .background(highlight)
             .padding(horizontal = 8.dp, vertical = 4.dp)
+        // A drink call boxed in, as on the website.
+        isDrinkCall -> modifier.fillMaxWidth()
+            .border(2.dp, DRINK_COLOR, RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp)
         else -> modifier.fillMaxWidth()
     }
 
