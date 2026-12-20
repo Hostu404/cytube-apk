@@ -244,8 +244,10 @@ class ChannelStyleTest {
         val spin = looks.getValue("spin")
         assertEquals(0xFFFF0000.toInt(), spin.colorAt(0))
         assertTrue(spin.colorAt(2000) != 0xFFFF0000.toInt())
-        // Movement only: nothing a line of text can show.
-        assertTrue("wobble" !in looks)
+        // Movement only: no colour that changes, but text that moves (see TextMotion).
+        val wobble = looks.getValue("wobble")
+        assertNull(wobble.animation)
+        assertTrue(wobble.motion != null)
     }
 
     @Test fun styleWrittenIntoAMessage() {

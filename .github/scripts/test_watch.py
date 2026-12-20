@@ -16,19 +16,30 @@ def kinds(found):
 
 
 class Effects(unittest.TestCase):
-    def test_moving_text_but_not_colour_changing_text(self):
+    def test_moving_text_is_drawn_by_the_app_so_never_reported(self):
         css = """
-            .shake { animation: shaky .5s infinite }
+            .shake { display: inline-block; animation: shaky .5s infinite }
             @keyframes shaky { 0% { transform: translate(1px, 1px) } 100% { transform: translate(-1px, -1px) } }
+            .flip { display: inline-block; transform: scaleX(-1) }
+            .marq_f { animation: m 4s linear infinite } @keyframes m { 0% { left: -25% } 100% { left: 115% } }
             .rainbow { animation: hue 2s infinite }
             @keyframes hue { 0% { color: red } 100% { color: blue } }
         """
-        found = watch.effects(css, '', '')
-        self.assertEqual(['moving_text:.shake'], kinds(found))
-        self.assertIn('@keyframes shaky', found['moving_text:.shake'][2])
+        self.assertEqual([], kinds(watch.effects(css, '', '')))
 
-    def test_turned_text(self):
-        self.assertEqual(['turned_text:.flip'], kinds(watch.effects('.flip { display: inline-block; transform: rotate(180deg) }', '', '')))
+    def test_false_alarms_from_the_first_email(self):
+        css = '''
+            .drugs { animation: hue .7s linear 300 } @keyframes hue { to { filter: hue-rotate(360deg) } }
+            .barrel_roll { transition: transform 3s ease; transform: rotate(360deg) }
+            #chatwrap, #motdrow { filter: grayscale(1) contrast(1.05) }
+        '''
+        self.assertEqual([], kinds(watch.effects(css, '', '')))
+        self.assertEqual(['blur', 'invert'], watch.strong_filters('blur(4px) invert(100%) brightness(1.1)'))
+
+    def test_one_rule_is_shown_once(self):
+        code = '.a, .b, .c { position: fixed }'
+        found = {'sneedtv': {f'floater:.{c}': ('floater', f'.{c} floats', code) for c in 'abc'}}
+        self.assertEqual(1, watch.report(found, True, ['sneedtv'], {}, False).count(code))
 
     def test_animated_page_part(self):
         css = '#chatwrap { animation: wobble 1s infinite } @keyframes wobble { 50% { transform: rotate(2deg) } }'
@@ -53,10 +64,8 @@ class Effects(unittest.TestCase):
         self.assertEqual(['floater:.leaf'], kinds(found))
         self.assertIn('pictures', found['floater:.leaf'][1])
         self.assertIn('script', watch.effects(css, '<p>Welcome</p>', '')['floater:.leaf'][1])
-
-    def test_icon_library_classes_are_not_a_channels_effects(self):
-        css = '.fa-spin { animation: fa-spin 2s infinite linear } @keyframes fa-spin { to { transform: rotate(360deg) } }'
-        self.assertEqual([], kinds(watch.effects(css, '', '')))
+        self.assertIn("the channel's script makes", watch.effects(css, '<p>Hi</p>', 'el.className = "leaf";')['floater:.leaf'][1])
+        self.assertIn('the notice was empty', watch.effects(css, '', '')['floater:.leaf'][1])
 
     def test_effect_libraries_in_the_script(self):
         found = watch.effects('', '', 'var s = new SnowStorm(); snowStorm.start();')
@@ -75,14 +84,14 @@ class Effects(unittest.TestCase):
         self.assertEqual([], kinds(watch.effects(css, '', 'console.log(1)')))
 
     def test_child_selectors_and_whole_class_names(self):
-        found = watch.effects('#messagebuffer > .shake {animation: s 1s infinite} @keyframes s {50% {transform: rotate(5deg)}}', '', '')
-        self.assertIn('moving_text:.shake', found)
+        found = watch.effects('body > #chatwrap {animation: s 1s infinite} @keyframes s {50% {transform: rotate(5deg)}}', '', '')
+        self.assertIn('page_animation:body>#chatwrap', found)
         css = '.snow {position: fixed; animation: f 9s linear infinite} @keyframes f {to {top: 100%}}'
         self.assertIn('floater:.snow', watch.effects(css, '<div class="snow-flake">❄</div>', ''))
 
     def test_effects_inside_media_rules_still_count(self):
-        css = '@media (min-width: 1px) { .spin { animation: s 1s infinite } } @keyframes s { to { transform: rotate(360deg) } }'
-        self.assertEqual(['moving_text:.spin'], kinds(watch.effects(css, '', '')))
+        css = '@media (min-width: 1px) { #chatwrap { animation: s 1s infinite } } @keyframes s { to { transform: rotate(360deg) } }'
+        self.assertEqual(['page_animation:#chatwrap'], kinds(watch.effects(css, '', '')))
 
 
 class Reading(unittest.TestCase):
@@ -154,21 +163,21 @@ class Channels(unittest.TestCase):
             return f.read()
 
     def test_each_effect_is_reported_once(self):
-        shake = {'moving_text:.shake': ('moving_text', 'chat text with the class .shake moves', '.shake{}')}
-        spin = {'moving_text:.spin': ('moving_text', 'chat text with the class .spin moves', '.spin{}')}
+        shake = {'page_animation:#chatwrap': ('page_animation', '#chatwrap is animated', '#chatwrap{}')}
+        spin = {'page_animation:#motd': ('page_animation', '#motd is animated', '#motd{}')}
         with tempfile.TemporaryDirectory() as folder:
             first = self.run_watch({'sneedtv': shake, 'v4c': {}}, folder)
             self.assertIn('what channels do now', first)
-            self.assertIn('sneedtv: moving text', first)
+            self.assertIn('sneedtv: an animated part of the page', first)
             self.assertIn('checking 2 channels: sneedtv, v4c.', first)
             self.assertEqual('', self.run_watch({'sneedtv': shake, 'v4c': {}}, folder))
-            self.assertIn('sneedtv: moving text (1)', first)
+            self.assertIn('sneedtv: an animated part of the page (1)', first)
             third = self.run_watch({'sneedtv': {**shake, **spin}, 'v4c': {}}, folder)
-            self.assertIn('.spin', third)
-            self.assertNotIn('.shake moves', third)
+            self.assertIn('#motd', third)
+            self.assertNotIn('#chatwrap is animated', third)
 
     def test_a_channel_that_cant_be_read_doesnt_report_its_effects_again(self):
-        shake = {'moving_text:.shake': ('moving_text', 'chat text with the class .shake moves', '.shake{}')}
+        shake = {'page_animation:#chatwrap': ('page_animation', '#chatwrap is animated', '#chatwrap{}')}
         with tempfile.TemporaryDirectory() as folder:
             self.run_watch({'sneedtv': shake, 'v4c': {}}, folder)
             self.run_watch({'sneedtv': watch.Unreadable('timeout'), 'v4c': {}}, folder)

@@ -5,7 +5,9 @@ import android.os.SystemClock
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,10 +31,13 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.IntOffset
 import com.cytube.mobile.net.EmoteFrame
@@ -152,6 +157,78 @@ private fun StyledEmote(
                     val matrix = frame(size.width, size.height).colorMatrix
                     drawFit(painter, matrix?.let { ColorFilter.colorMatrix(ColorMatrix(it)) })
                 }
+        )
+    }
+}
+
+/**
+ * A box of chat text the channel's CSS moves (see ChatHtml.MotionBox), in the
+ * space its line keeps for it: its text laid out as it was measured for that
+ * space (the row's [style], with [inline]'s emotes, no wider than
+ * [rowWidthPx]) with [textFx]'s changing colours (while [animateColors], as
+ * the row's own), and moved as the website moves it. Its offsets' percentages
+ * are of the row's width, as the message's on the page; [pxScale] is one of
+ * the channel's CSS px on screen. Timed as the emotes' effects are: by the
+ * clock, not Android's animation settings, at most 30 times a second,
+ * redrawing this box alone (never laying the row out again), and held still
+ * while emotes are.
+ */
+@Composable
+internal fun MovingText(
+    box: ChatHtml.MotionBox,
+    style: TextStyle,
+    inline: Map<String, InlineTextContent>,
+    textFx: List<TextLook>,
+    rowWidthPx: Int,
+    pxScale: Float,
+    animateColors: Boolean
+) {
+    val motion = box.motion
+    val startedAt = rememberSaveable { SystemClock.uptimeMillis() }
+    val now = remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
+    val anim = motion.style.animation
+    val holdStill = LocalEmotesStill.current
+    if (anim != null) {
+        LaunchedEffect(anim, holdStill) {
+            if (holdStill) return@LaunchedEffect
+            val endsAt = anim.endsAtMs
+            while (true) {
+                // On the emotes' shared grid (see StyledEmote).
+                delay((MIN_TICK_MS - SystemClock.uptimeMillis() % MIN_TICK_MS).milliseconds)
+                withFrameMillis { }
+                val t = SystemClock.uptimeMillis()
+                now.longValue = t
+                if (endsAt != null && t - startedAt > endsAt) break
+            }
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val f = motion.frameAt((now.longValue - startedAt).coerceAtLeast(0L), size.width, size.height, pxScale, rowWidthPx.toFloat())
+                translationX = f.translationX
+                translationY = f.translationY
+                scaleX = f.scaleX
+                scaleY = f.scaleY
+                rotationZ = f.rotationZ
+                rotationX = f.rotationX
+                rotationY = f.rotationY
+                alpha = f.alpha
+                transformOrigin = TransformOrigin(motion.style.originX, motion.style.originY)
+                cameraDistance = 12f * density
+            }
+    ) {
+        Text(
+            animatedChatText(box.text, textFx, animateColors),
+            style = style,
+            inlineContent = inline,
+            // Wrapped at the row's width, as it was measured (see
+            // inlineMotions), so its lines break where its space expects.
+            modifier = Modifier.layout { measurable, constraints ->
+                val text = measurable.measure(Constraints(maxWidth = rowWidthPx.coerceAtLeast(1)))
+                layout(constraints.maxWidth, constraints.maxHeight) { text.place(0, 0) }
+            }
         )
     }
 }

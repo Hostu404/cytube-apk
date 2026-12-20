@@ -1,10 +1,10 @@
 # Keeps an eye on what the app depends on and emails only what needs a look
 # (see .github/scripts/watch.py):
 #  - channels (Mondays and Thursdays): notable effects channels use that the
-#    app doesn't show yet (moving text, animated or filtered parts of the
-#    page, decorations over it, things floating over it the app's snow doesn't
-#    draw, effects done by a channel's script). Never small changes like
-#    fonts or colours. Which channels: .github/watch.json.
+#    app doesn't show yet (animated or filtered parts of the page, decorations
+#    over it, things floating over it the app's snow doesn't draw, effects
+#    done by a channel's script). Never small changes like fonts or colours.
+#    Which channels: .github/watch.json.
 #  - youtube (every day): whether YouTube in the app's own player still gets a
 #    stream with youtube-clients.json, as the app asks for it.
 #

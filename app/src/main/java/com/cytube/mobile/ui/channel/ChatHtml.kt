@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import com.cytube.mobile.net.TextLook
+import com.cytube.mobile.net.TextMotion
 import com.cytube.mobile.net.TextShadow
 import com.cytube.mobile.net.cssColor
 import com.cytube.mobile.net.inlineTextLook
@@ -63,6 +64,14 @@ object ChatHtml {
      *  index in [Rendered.textFx]. See animatedChatText. */
     const val TEXT_FX_TAG = "TEXTFX"
 
+    /** Marks text the channel's CSS moves (its index in RenderCtx.motions)
+     *  while a message is read; then taken out into boxes (see boxMotions). */
+    private const val MOTION_TAG = "MOTION"
+
+    /** Starts the inline content id of a box of moving text (see
+     *  [Rendered.motions]); never an address, as an emote's is. */
+    private const val MOTION_ID = "motion:"
+
     private val GREENTEXT = Color(0xFF789922)
     private val SPOILER = Color(0xFF444444)
 
@@ -96,6 +105,13 @@ object ChatHtml {
 
         /** Text whose colour changes over time, in TEXT_FX_TAG order. */
         val textFx = ArrayList<TextLook>()
+
+        /** How the text the CSS moves moves, in MOTION_TAG order. */
+        val motions = ArrayList<TextMotion>()
+
+        /** Inside text that moves: what's in it moves with it (a box inside
+         *  a moving box isn't moved again). */
+        var inMotion = false
 
         /** A modifier emote ("/reverse") waiting for the emote it acts on:
          *  like the CSS `+` it's written with, the next emote after it,
@@ -162,8 +178,20 @@ object ChatHtml {
         val fx: Map<String, EmoteFx> = emptyMap(),
         /** Text whose colour changes over time (a channel's rainbow), by
          *  the index its TEXT_FX_TAG carries. */
-        val textFx: List<TextLook> = emptyList()
+        val textFx: List<TextLook> = emptyList(),
+        /** Text the channel's CSS moves (a shake, a spin, a marquee), each
+         *  a box drawn moving in its place, by its inline content id. */
+        val motions: Map<String, MotionBox> = emptyMap(),
+        /** [text] with those boxes in place of that text, for what draws
+         *  them (ChatRow); null when nothing moves. [text] itself is the
+         *  message as it always was, for everything else. */
+        val movingText: AnnotatedString? = null
     )
+
+    /** A box of text that moves, as on the website: [text] with its styles,
+     *  emotes and colours, and how it moves. */
+    @androidx.compose.runtime.Immutable
+    data class MotionBox(val text: AnnotatedString, val motion: TextMotion)
 
     /**
      * An emote drawn with one of the channel's modifiers (see ChannelStyle):
@@ -338,7 +366,12 @@ object ChatHtml {
         // so it sits on its own line there; shown here as its link, that
         // break was left as an empty line at the top of the message.
         annotated = annotated.trimEnds()
-        val result = Rendered(annotated, images, soloEmoteCount(annotated, images), ctx.fx.toMap(), ctx.textFx.toList())
+        val solo = soloEmoteCount(annotated, images)
+        val (moving, boxes) = boxMotions(annotated, ctx.motions)
+        val result = Rendered(
+            annotated.withoutMotionMarks(), images, solo, ctx.fx.toMap(), ctx.textFx.toList(),
+            boxes, moving.takeIf { boxes.isNotEmpty() }
+        )
         synchronized(renderCache) {
             renderCache.put(key, result)
         }
@@ -359,10 +392,19 @@ object ChatHtml {
 
     private fun Rendered.withLinkColor(linkColor: Color): Rendered {
         if (linkColor == Color.Unspecified) return this
-        val linkAnnotations = text.getStringAnnotations(LINK_TAG, 0, text.length)
+        val shown = text.withLinkColor(linkColor)
+        if (motions.isEmpty()) return if (shown === text) this else copy(text = shown)
+        val boxes = motions.mapValues { (_, box) -> box.copy(text = box.text.withLinkColor(linkColor)) }
+        return copy(text = shown, motions = boxes, movingText = movingText?.withLinkColor(linkColor))
+    }
+
+    /** Its links in [linkColor], underlined; itself when it has none. */
+    private fun AnnotatedString.withLinkColor(linkColor: Color): AnnotatedString {
+        val linkAnnotations = getStringAnnotations(LINK_TAG, 0, length)
         if (linkAnnotations.isEmpty()) return this
-        val styled = buildAnnotatedString {
-            append(text)
+        val original = this
+        return buildAnnotatedString {
+            append(original)
             for (span in linkAnnotations) {
                 addStyle(
                     SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
@@ -371,7 +413,6 @@ object ChatHtml {
                 )
             }
         }
-        return copy(text = styled)
     }
 
     /** See [Rendered.soloEmoteCount]: nonzero only when every bit of visible
@@ -465,6 +506,15 @@ object ChatHtml {
                     // chat filter's <span class="dogflip"> does on the page.
                     val outerFx = ctx.classFx
                     classFxOf(child, ctx.effects)?.let { ctx.classFx = it }
+                    // Text the channel's CSS moves (a shake, a spin, a
+                    // marquee): marked, then given a box of its own that
+                    // moves (see boxMotions).
+                    val motion = look?.motion?.takeIf { !ctx.inMotion }?.let { motionOf(child, it, box) }
+                    if (motion != null) {
+                        builder.pushStringAnnotation(MOTION_TAG, ctx.motions.size.toString())
+                        ctx.motions.add(motion)
+                        ctx.inMotion = true
+                    }
                     when (child.tagName().lowercase()) {
                         "br" -> {
                             builder.append("\n")
@@ -644,6 +694,10 @@ object ChatHtml {
 
                         else -> walk(child, builder, ctx)
                     }
+                    if (motion != null) {
+                        builder.pop()
+                        ctx.inMotion = false
+                    }
                     ctx.classFx = outerFx
                     ctx.textCase = outerCase
                     repeat(pushed) { builder.pop() }
@@ -676,6 +730,81 @@ object ChatHtml {
         if (tag in BLOCK_TAGS && look?.background != null) look = look.copy(background = null)
         return look
     }
+
+    /** What of [motion] (its classes') moves [el], as the page shows it
+     *  ([box]: on lines of its own): with the display and position its
+     *  classes give it, or a style written on it does. */
+    private fun motionOf(el: Element, motion: TextMotion, box: Boolean): TextMotion? {
+        val style = el.attr("style")
+        val display = styleValue(style, DISPLAY) ?: motion.display ?: if (box) "block" else "inline"
+        val position = styleValue(style, POSITION) ?: motion.position
+        return motion.applying(display, position)
+    }
+
+    private val DISPLAY = Regex("(?:^|;)\\s*display\\s*:\\s*([a-z-]+)", RegexOption.IGNORE_CASE)
+    private val POSITION = Regex("(?:^|;)\\s*position\\s*:\\s*([a-z-]+)", RegexOption.IGNORE_CASE)
+
+    private fun styleValue(style: String, property: Regex): String? =
+        if (style.isBlank()) null else property.find(style)?.groupValues?.get(1)?.lowercase()
+
+    /**
+     * [text] with each run of text the channel's CSS moves (MOTION_TAG, see
+     * [motions]) taken out into a box of its own, which ChatRow draws moving
+     * in its place: one per line of it, without the spaces at its ends. The
+     * box keeps the run's styles, emotes and changing colours; in its place,
+     * its text stays (to copy, or find a mention in), with its links,
+     * emotes and spoilers for taps.
+     */
+    internal fun boxMotions(text: AnnotatedString, motions: List<TextMotion>): Pair<AnnotatedString, Map<String, MotionBox>> {
+        if (motions.isEmpty()) return text to emptyMap()
+        val s = text.text
+        val pieces = ArrayList<Triple<Int, Int, TextMotion>>()
+        for (range in text.getStringAnnotations(MOTION_TAG, 0, text.length).sortedBy { it.start }) {
+            val motion = range.item.toIntOrNull()?.let { motions.getOrNull(it) } ?: continue
+            var from = range.start
+            while (from < range.end) {
+                val lineEnd = s.indexOf('\n', from).let { if (it < 0 || it > range.end) range.end else it }
+                var a = from
+                var b = lineEnd
+                while (a < b && s[a].isWhitespace()) a++
+                while (b > a && s[b - 1].isWhitespace()) b--
+                if (a < b && (pieces.isEmpty() || a >= pieces.last().second)) pieces.add(Triple(a, b, motion))
+                from = lineEnd + 1
+            }
+        }
+        if (pieces.isEmpty()) return text to emptyMap()
+        val boxes = LinkedHashMap<String, MotionBox>()
+        val out = AnnotatedString.Builder(text.length)
+        var at = 0
+        for ((a, b, motion) in pieces) {
+            if (a > at) out.append(text.subSequence(at, a))
+            val id = MOTION_ID + boxes.size
+            boxes[id] = MotionBox(text.subSequence(a, b), motion)
+            val start = out.length
+            out.appendInlineContent(id, s.substring(a, b))
+            for (ann in text.getStringAnnotations(a, b)) {
+                if (ann.tag !in KEPT_OVER_BOXES || ann.end <= a || ann.start >= b) continue
+                out.addStringAnnotation(ann.tag, ann.item, start + maxOf(ann.start, a) - a, start + minOf(ann.end, b) - a)
+            }
+            at = b
+        }
+        if (at < text.length) out.append(text.subSequence(at, text.length))
+        return out.toAnnotatedString() to boxes
+    }
+
+    /** Without the marks of moving text (MOTION_TAG): as it was before any
+     *  text moved. */
+    private fun AnnotatedString.withoutMotionMarks(): AnnotatedString {
+        val annotations = getStringAnnotations(0, length)
+        if (annotations.none { it.tag == MOTION_TAG }) return this
+        val out = AnnotatedString.Builder(length)
+        out.append(AnnotatedString(text, spanStyles, paragraphStyles))
+        for (a in annotations) if (a.tag != MOTION_TAG) out.addStringAnnotation(a.tag, a.item, a.start, a.end)
+        return out.toAnnotatedString()
+    }
+
+    /** What a tap on a box of moving text still finds there. */
+    private val KEPT_OVER_BOXES = setOf(LINK_TAG, EMOTE_TAG, PICTURE_TAG, SPOILER_TAG)
 
     /** The emote effect of [el]'s classes (the last that has one), if any. */
     private fun classFxOf(el: Element, effects: EmoteEffects): EmoteModifier? {
@@ -754,6 +883,8 @@ object ChatHtml {
             ctx.textFx.add(look)
             pushed++
         }
+        // A look that only moves its text has no style to give it.
+        if (look.motion != null && look.copy(motion = null) == TextLook()) return pushed
         builder.pushStyle(spanStyleOf(look))
         return pushed + 1
     }

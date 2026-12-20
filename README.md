@@ -85,7 +85,7 @@ The channel's chat over fullscreen video, down one side, and fully usable: scrol
 * Add videos to the playlist from a link (phone), with **Play next** if the channel allows it. Links from your phone's share sheet work as they are: YouTube mobile, Shorts and `youtu.be` links, links pasted with a title around them, and short links like `t.co`
 * Vote in polls; results stay visible after a poll closes
 * User list, channel notice, password-protected channels and guest access
-* The channel's own style, read from its CSS as on the website and updated as soon as the channel changes it: staff and per-person name colours (in chat and the user list), name flair such as a 🎂 by someone's name on their birthday, chat text styles and glows, a black-and-white or tinted chat during events, falling snow, emote effects and emote limits, and messages the channel hides
+* The channel's own style, read from its CSS as on the website and updated as soon as the channel changes it: staff and per-person name colours (in chat and the user list), name flair such as a 🎂 by someone's name on their birthday, chat text styles and glows, text that shakes, spins, pulses or scrolls, a black-and-white or tinted chat during events, falling snow, emote effects and emote limits, and messages the channel hides
 * The channel page uses CyTube's familiar Slate greys, toned down for comfortable viewing
 * Tap the channel name to refresh chat and playback
 * Opens `cytu.be/r/<channel>` links straight into the app
@@ -138,6 +138,7 @@ There's no Play Store or Amazon Appstore listing — this is a hobby project, di
 * **The `ip-session` cookie** CyTube gives every visitor is kept, so a channel's wait for new visitors counts from your first visit rather than every reconnect. It holds your IP address and isn't tied to your account.
 * **Channels.** Their CSS is only read, and their scripts are never run. The app loads only what the channel's own page would: its stylesheets, its background picture (**Channel backgrounds** in Settings) and the pictures its CSS puts by names.
 * **YouTube.** The app's own player uses the anonymous visitor cookies YouTube hands out, as yt-dlp does, kept in memory only.
+* **This repository.** At most twice a day the app downloads two small files from it on GitHub: [`youtube-clients.json`](youtube-clients.json) and [`channel-effects.json`](channel-effects.json). Nothing about you is sent with them.
 * **Your home network is off limits.** Nothing a channel links to can make the app connect to your router, a NAS, other devices at home or the phone itself (a proxy you use still works), so a video hosted on your home network won't play.
 
 The full source code is in this repository for anyone to inspect.
@@ -193,11 +194,30 @@ The app asks YouTube's player API for a video's HLS stream the way [yt-dlp](http
 
 To turn it off yourself, set `"enabled"` to `false` in the file on GitHub: phones pick it up within 12 hours, and the workflow leaves it off until you set it back to `true`. A video that can't play natively plays in YouTube's embedded player, and after three in a row the app stops trying for an hour. Search Logcat for `CyTubeYouTube` to see why a video fell back.
 
+### Channel effects without an update
+
+[`channel-effects.json`](channel-effects.json) is a list of additions to channels' CSS, for effects that need more than a channel's own stylesheets (a script that switches them on, say). The app reads it from this repository at most twice a day, keeps the last good copy, and adds each addition after the channel's own stylesheets, read by the same code, so anything the app can draw from CSS can be switched on or fixed without a new version. One entry per addition:
+
+```json
+{
+  "channel": "somechannel",
+  "why": "Its script sets its marquee moving, and the app never runs scripts.",
+  "added": "2026-12-20",
+  "css": [".marquee { position: relative }"]
+}
+```
+
+`"channel"` is a channel's name, or `"all"`. Only looks and motion are taken (colours, text styles, transforms, animations and `position: relative` offsets); anything that would hide messages or pictures, place things over the page or load anything is ignored. Remove an entry once its channel no longer needs it. A change to the file doesn't start a nightly build.
+
+**Adding an effect a Watch email reports:**
+1. If the app already draws that kind of effect from CSS, add an entry to `channel-effects.json`. Phones have it within a day.
+2. If it's a new kind of effect, it needs code: one file for the new kind (as [`TextMotion.kt`](app/src/main/java/com/cytube/mobile/net/TextMotion.kt) is for moving text), read from any channel's CSS rather than one channel's, with tests. Then take that kind off the Watch's list (`effects()` in [`watch.py`](.github/scripts/watch.py)). It ships in the next nightly.
+
 ### The Watch workflow
 
 The **Watch** workflow emails what needs a look, and nothing else:
 
-* **Channels** (Mondays and Thursdays): it checks the channels listed in [`.github/watch.json`](.github/watch.json) for notable effects the app doesn't show yet. That means moving text, animated or filtered parts of the page, decorations over it, falling or floating things the app's snow doesn't draw, and effects done by a channel's script. Small changes like fonts or colours never count. Each effect is reported once per channel, with the CSS that makes it.
+* **Channels** (Mondays and Thursdays): it checks the channels listed in [`.github/watch.json`](.github/watch.json) for notable effects the app doesn't show yet. That means animated or filtered parts of the page, decorations over it, falling or floating things the app's snow doesn't draw, and effects done by a channel's script. Small changes like fonts or colours never count. Each effect is reported once per channel, with the CSS that makes it.
 * **YouTube** (every day): it asks YouTube for two public videos exactly as the app does, with [`youtube-clients.json`](youtube-clients.json). It emails when the app's own player stops working (two checks in a row) and when it works again.
 
 It sends mail through an account set in the repository's secrets: `MAIL_TO` (where it goes), `MAIL_USERNAME` and `MAIL_PASSWORD` (the account it's sent from; for Gmail, an app password), and optionally `MAIL_SERVER` and `MAIL_PORT`. Without them, each run's summary on GitHub still has the report.

@@ -74,6 +74,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.foundation.layout.BoxWithConstraints
+import com.cytube.mobile.net.TextLook
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -248,6 +252,62 @@ internal fun Map<String, InlineTextContent>.withAlpha(alpha: Float): Map<String,
     return mapValues { (_, content) ->
         InlineTextContent(content.placeholder) { id ->
             Box(Modifier.fillMaxSize().alpha(a)) { content.children(id) }
+        }
+    }
+}
+
+/** [content] with the width it's given (px), measured only when [needed]: a
+ *  chat row with text that moves (see inlineMotions). Null otherwise. */
+@Composable
+private fun WithRowWidth(needed: Boolean, content: @Composable (Int?) -> Unit) {
+    if (!needed) content(null)
+    else BoxWithConstraints { content(if (constraints.hasBoundedWidth) constraints.maxWidth else null) }
+}
+
+/** Where AnnotatedString.appendInlineContent keeps an inline content id
+ *  (foundation's own INLINE_CONTENT_TAG, which isn't public). */
+private const val INLINE_CONTENT_TAG = "androidx.compose.foundation.text.inlineContent"
+
+/** CyTube's chat text, in CSS px: what a channel's px values in moving
+ *  text are measured against. */
+private const val CHAT_TEXT_CSS_PX = 14f
+
+/**
+ * The boxes of text the channel's CSS moves (see ChatHtml.MotionBox), as
+ * inline content: each as big as its text laid out the row's way ([style],
+ * with [inline]'s emotes), no wider than the row ([maxWidthPx]), as an
+ * inline-block is on the page, and drawn moving by MovingText.
+ */
+@Composable
+private fun inlineMotions(
+    boxes: Map<String, ChatHtml.MotionBox>,
+    style: TextStyle,
+    inline: Map<String, InlineTextContent>,
+    textFx: List<TextLook>,
+    maxWidthPx: Int,
+    animateColors: Boolean
+): Map<String, InlineTextContent> {
+    if (boxes.isEmpty()) return emptyMap()
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(boxes, style, inline, textFx, maxWidthPx, density, animateColors) {
+        val width = maxWidthPx.coerceAtLeast(1)
+        val pxScale = with(density) { (if (style.fontSize.isSp) style.fontSize.toPx() else 14.sp.toPx()) / CHAT_TEXT_CSS_PX }
+        boxes.mapValues { (_, box) ->
+            val placeholders = box.text.getStringAnnotations(INLINE_CONTENT_TAG, 0, box.text.length)
+                .mapNotNull { a -> inline[a.item]?.let { AnnotatedString.Range(it.placeholder, a.start, a.end) } }
+            val size = measurer.measure(
+                box.text, style, placeholders = placeholders, constraints = Constraints(maxWidth = width)
+            ).size
+            InlineTextContent(
+                Placeholder(
+                    width = with(density) { size.width.coerceAtLeast(1).toSp() },
+                    height = with(density) { size.height.coerceAtLeast(1).toSp() },
+                    placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
+                )
+            ) {
+                MovingText(box, style, inline, textFx, width, pxScale, animateColors)
+            }
         }
     }
 }
@@ -2098,7 +2158,8 @@ private fun ChatRow(
             }
         }
     }
-    val text = rendered.text
+    // With its moving text in boxes, where some moves (see inlineMotions).
+    val text = rendered.movingText ?: rendered.text
     val onNameClick = {
         // On a PM, tapping the name replies privately, not by dropping
         // "name: " into PUBLIC chat where the answer would be posted for the
@@ -2133,79 +2194,85 @@ private fun ChatRow(
         val prefixShown = namePrefix?.let { if (nameFx.isEmpty()) it else animatedChatText(it, nameFx, animateText) }
         val shown = if (prefixShown == null) animated else remember(prefixShown, animated) { prefixShown + animated }
         val hit = if (namePrefix == null) text else remember(namePrefix, text) { namePrefix + text }
-        Text(
-            text = shown,
-            inlineContent = if (namePrefix != null && flairInline.isNotEmpty()) inline + flairInline else inline,
-            // The channel's look for this person's messages, if it has one
-            // (its own colours in the text still win, as on the page).
-            // and for its kind (a /me action, a shout), which is on the
-            // text itself on the page, so over this person's.
-            style = aligned(MaterialTheme.typography.bodyMedium).let { base ->
-                flair?.messageLook?.let { base.merge(ChatHtml.styleOf(it)) } ?: base
-            }.let { base ->
-                ChatHtml.kindLookOf(emotes.effects, msg.addClass)?.let { base.merge(ChatHtml.styleOf(it)) } ?: base
-            }.let { base ->
-                // A shadow-muted person's, which only moderators see: struck
-                // through and grey, as the website shows its shadow chat.
-                if (msg.shadow) {
-                    base.copy(
-                        textDecoration = TextDecoration.LineThrough,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                    )
-                } else base
-            },
-            onTextLayout = { layout = it },
-            modifier = Modifier
-                .pointerInput(hit, usernameClickable) {
-                    // Emotes render small (28sp inline, still only 56sp even for
-                    // a solo emote), and getOffsetForPosition only ever resolves
-                    // to the exact character the finger landed on — a tap a few
-                    // px off the actual glyph missed the emote's own char index
-                    // entirely and fell through as "no emote", which is exactly
-                    // the "requires excessive precision" complaint. This adds a
-                    // forgiving margin around each emote's own rendered box
-                    // before giving up on it, the same way a real touch target
-                    // is bigger than its visible icon.
-                    val tolerancePx = 10.dp.toPx()
-                    detectTapGestures { pos ->
-                        val l = layout ?: return@detectTapGestures
-                        val offset = l.getOffsetForPosition(pos)
-                        // Over video, the name at its start: as a tap on the
-                        // name line is off video.
-                        if (usernameClickable && hit.getStringAnnotations(CHAT_NAME_TAG, offset, offset).isNotEmpty()) {
-                            onNameClick()
-                            return@detectTapGestures
-                        }
-                        // Emotes and links never overlap, but check emotes first
-                        // since that's the more specific hit.
-                        val emote = ChatHtml.emoteAt(hit, offset) ?: run {
-                            val spans = hit.getStringAnnotations(
-                                ChatHtml.EMOTE_TAG, 0, hit.length
-                            )
-                            spans.firstOrNull { span ->
-                                val box = l.getBoundingBox(span.start)
-                                pos.x in (box.left - tolerancePx)..(box.right + tolerancePx) &&
-                                    pos.y in (box.top - tolerancePx)..(box.bottom + tolerancePx)
-                            }?.item
-                        }
-                        // A tap on a hidden spoiler only ever reveals it (the
-                        // links and emotes inside aren't drawn as such until
-                        // then — see ChatHtml.spoiler). Once revealed, a link or
-                        // emote in it works like anywhere else, and a tap on its
-                        // plain text hides it again. Skipped outright when
-                        // revealSpoilers is on (TV): nothing is hidden there.
-                        val spoilerIndex = if (!revealSpoilers) ChatHtml.spoilerAt(hit, offset) else null
-                        val link = if (overVideo) null else ChatHtml.linkAt(hit, offset)
-                        when {
-                            spoilerIndex != null && spoilerIndex !in revealedSpoilers ->
-                                revealedSpoilers = revealedSpoilers + spoilerIndex
-                            emote != null -> onEmoteClick(emote)
-                            link != null -> onLinkClick(link)
-                            spoilerIndex != null -> revealedSpoilers = revealedSpoilers - spoilerIndex
+        // The channel's look for this person's messages, if it has one
+        // (its own colours in the text still win, as on the page).
+        // and for its kind (a /me action, a shout), which is on the
+        // text itself on the page, so over this person's.
+        val bodyStyle = aligned(MaterialTheme.typography.bodyMedium).let { base ->
+            flair?.messageLook?.let { base.merge(ChatHtml.styleOf(it)) } ?: base
+        }.let { base ->
+            ChatHtml.kindLookOf(emotes.effects, msg.addClass)?.let { base.merge(ChatHtml.styleOf(it)) } ?: base
+        }.let { base ->
+            // A shadow-muted person's, which only moderators see: struck
+            // through and grey, as the website shows its shadow chat.
+            if (msg.shadow) {
+                base.copy(
+                    textDecoration = TextDecoration.LineThrough,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                )
+            } else base
+        }
+        val rowInline = if (namePrefix != null && flairInline.isNotEmpty()) inline + flairInline else inline
+        // Text the channel's CSS moves is a box no wider than the row (see
+        // inlineMotions): measured only in a row that has some.
+        WithRowWidth(rendered.motions.isNotEmpty()) { rowWidthPx ->
+            Text(
+                text = shown,
+                inlineContent = if (rowWidthPx == null) rowInline else rowInline + inlineMotions(rendered.motions, bodyStyle, inline, rendered.textFx, rowWidthPx, animateText),
+                style = bodyStyle,
+                onTextLayout = { layout = it },
+                modifier = Modifier
+                    .pointerInput(hit, usernameClickable) {
+                        // Emotes render small (28sp inline, still only 56sp even for
+                        // a solo emote), and getOffsetForPosition only ever resolves
+                        // to the exact character the finger landed on — a tap a few
+                        // px off the actual glyph missed the emote's own char index
+                        // entirely and fell through as "no emote", which is exactly
+                        // the "requires excessive precision" complaint. This adds a
+                        // forgiving margin around each emote's own rendered box
+                        // before giving up on it, the same way a real touch target
+                        // is bigger than its visible icon.
+                        val tolerancePx = 10.dp.toPx()
+                        detectTapGestures { pos ->
+                            val l = layout ?: return@detectTapGestures
+                            val offset = l.getOffsetForPosition(pos)
+                            // Over video, the name at its start: as a tap on the
+                            // name line is off video.
+                            if (usernameClickable && hit.getStringAnnotations(CHAT_NAME_TAG, offset, offset).isNotEmpty()) {
+                                onNameClick()
+                                return@detectTapGestures
+                            }
+                            // Emotes and links never overlap, but check emotes first
+                            // since that's the more specific hit.
+                            val emote = ChatHtml.emoteAt(hit, offset) ?: run {
+                                val spans = hit.getStringAnnotations(
+                                    ChatHtml.EMOTE_TAG, 0, hit.length
+                                )
+                                spans.firstOrNull { span ->
+                                    val box = l.getBoundingBox(span.start)
+                                    pos.x in (box.left - tolerancePx)..(box.right + tolerancePx) &&
+                                        pos.y in (box.top - tolerancePx)..(box.bottom + tolerancePx)
+                                }?.item
+                            }
+                            // A tap on a hidden spoiler only ever reveals it (the
+                            // links and emotes inside aren't drawn as such until
+                            // then — see ChatHtml.spoiler). Once revealed, a link or
+                            // emote in it works like anywhere else, and a tap on its
+                            // plain text hides it again. Skipped outright when
+                            // revealSpoilers is on (TV): nothing is hidden there.
+                            val spoilerIndex = if (!revealSpoilers) ChatHtml.spoilerAt(hit, offset) else null
+                            val link = if (overVideo) null else ChatHtml.linkAt(hit, offset)
+                            when {
+                                spoilerIndex != null && spoilerIndex !in revealedSpoilers ->
+                                    revealedSpoilers = revealedSpoilers + spoilerIndex
+                                emote != null -> onEmoteClick(emote)
+                                link != null -> onLinkClick(link)
+                                spoilerIndex != null -> revealedSpoilers = revealedSpoilers - spoilerIndex
+                            }
                         }
                     }
-                }
-        )
+            )
+        }
     }
 }
 

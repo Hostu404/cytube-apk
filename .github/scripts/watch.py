@@ -64,23 +64,11 @@ PAGE_PART = re.compile(
     r'#pollwrap|#rightpane|#leftpane|#controlsrow|#playlistrow|#footer|footer|\.container)'
     r'(::?(?:before|after))?$'
 )
-# Text in chat with a class (a chat filter's), as the app reads one.
-TEXT_CLASS = re.compile(
-    r'^(?:(?:#messagebuffer|#chatwrap|#motd|#motdwrap|body|div|span|p)[ >])*'
-    r'(?:span|font|strong|b|em|i|u|s|div|p|marquee|center|h1|h2|small|sup|sub)?\.([\w-]+)$'
-)
-# Icon and animation libraries' own classes (Font Awesome's .fa-spin, say):
-# not a channel's effects.
-LIBRARY_CLASS = re.compile(r'^(?:fa|fas|far|fab|glyphicon|bi|mdi|icon|ion|la|las|animate)(?:-|_|$)')
 # A class on its own, as the app's snow reads one.
 FLOAT_CLASS = re.compile(r'^(?:div|span|p|i)?\.([\w-]+)$')
-MOVES = re.compile(r'transform|translate|rotate|scale|skew|\btop\s*:|\bleft\s*:|margin', re.I)
-UNMIRRORED_FILTERS = ('blur(', 'invert(', 'brightness(', 'contrast(', 'drop-shadow(', 'opacity(')
 SCRIPT_EFFECTS = ('snowstorm', 'snowfall', 'confetti', 'fireworks', 'particlesjs', 'particles.js', 'tsparticles')
 
 TITLES = {
-    'moving_text': 'moving text',
-    'turned_text': 'turned or flipped text',
     'page_animation': 'an animated part of the page',
     'page_filter': 'a page filter the app doesn\'t mirror',
     'overlay': 'a decoration over the page',
@@ -204,22 +192,42 @@ def animation_names(decls, keyframes):
     return names
 
 
+def strong_filters(filt):
+    """The filters in [filt] the app leaves out on purpose (they could hide
+    the chat), when strong enough to notice: contrast(1.05) isn't."""
+    out = []
+    for fn, arg in re.findall(r'(?<![\w-])(blur|invert|brightness|contrast|opacity)\(\s*([^)]*?)\s*\)', filt):
+        m = re.match(r'([-+]?(?:\d+\.?\d*|\.\d+))(%|px|r?em)?', arg)
+        if m:
+            n = float(m.group(1)) / (100 if m.group(2) == '%' else 1) * (16 if m.group(2) in ('em', 'rem') else 1)
+        elif not arg:
+            n = 0 if fn == 'blur' else 1
+        else:
+            continue
+        notable = {'blur': n >= 2, 'invert': n >= 0.5, 'opacity': n <= 0.7}.get(fn, n <= 0.7 or n >= 1.5)
+        if notable and fn not in out:
+            out.append(fn)
+    return out
+
+
 def last_compound(selector):
     return re.split(r'\s*[ >+~]\s*', selector.strip())[-1]
 
 
 def effects(css, motd, script):
     """The notable effects in a channel's [css] (all its sheets), [motd] (its
-    notice) and [script] that the app doesn't show, as {key: (kind, what, code)}."""
+    notice) and [script] that the app doesn't show, as {key: (kind, what, code)}.
+    Chat text that moves or turns isn't among them: the app draws that, from
+    any channel's CSS (TextMotion in the app)."""
     rules, keyframes, _ = parse_css(css)
     found = {}
 
     def add(kind, key, what, code):
         found.setdefault(f'{kind}:{key}', (kind, what, code))
 
-    # Classes pinned to the screen or placed over the page: decorations, never
-    # chat text, whatever their animation does (snow falling, say).
-    floats, placed = {}, set()
+    # Classes pinned to the screen: decorations, whatever their animation does
+    # (snow falling, say).
+    floats = {}
     for selectors, decls, text in rules:
         infinite = 'infinite' in ' '.join(decls.get(p, '') for p in (
             'animation', '-webkit-animation', 'animation-iteration-count', '-webkit-animation-iteration-count'))
@@ -234,32 +242,17 @@ def effects(css, motd, script):
                 if infinite:
                     entry['infinite'] = True
                 entry['text'].append(text)
-            m = TEXT_CLASS.match(sel)
-            if m and position in ('fixed', 'absolute'):
-                placed.add(m.group(1))
 
     for selectors, decls, text in rules:
         animated = animation_names(decls, keyframes)
         for sel in selectors:
-            m = TEXT_CLASS.match(sel)
             part = PAGE_PART.match(last_compound(sel))
-            if m and not part and m.group(1) not in placed and not LIBRARY_CLASS.match(m.group(1)):
-                cls = m.group(1)
-                moving = [n for n in animated if MOVES.search(keyframes[n].split('{', 1)[1])]
-                if moving:
-                    add('moving_text', '.' + cls, f'chat text with the class .{cls} moves: its animation moves or turns it',
-                        snippet(text, *(keyframes[n] for n in moving)))
-                transform = decls.get('transform', '').strip().lower()
-                if transform and transform != 'none':
-                    add('turned_text', '.' + cls, f'chat text with the class .{cls} is turned, flipped or stretched',
-                        snippet(text))
             if part:
                 if animated:
                     add('page_animation', sel, f'{sel} is animated', snippet(text, *(keyframes[n] for n in animated)))
                 filt = (decls.get('filter', '') + ' ' + decls.get('-webkit-filter', '')).lower()
-                for fn in UNMIRRORED_FILTERS:
-                    if fn in filt:
-                        add('page_filter', f'{sel}:{fn[:-1]}', f'{sel} has the filter {fn[:-1]}()', snippet(text))
+                for fn in strong_filters(filt):
+                    add('page_filter', f'{sel}:{fn}', f'{sel} has a strong {fn}() filter', snippet(text))
                 if part.group(1):
                     content = decls.get('content', '').strip().lower()
                     pictured = 'url(' in content or 'url(' in decls.get('background', '') + decls.get('background-image', '')
@@ -279,7 +272,14 @@ def effects(css, motd, script):
             motd or '')
         if glyph:
             continue
-        where = 'pictures' if re.search(r'class=["\'][^"\']*' + word, motd or '') else 'pieces the notice doesn\'t hold (made by a script?)'
+        if re.search(r'class=["\'][^"\']*' + word, motd or ''):
+            where = 'pictures'
+        elif re.search(word, script or ''):
+            where = 'pieces the channel\'s script makes'
+        elif not (motd or '').strip():
+            where = 'pieces it couldn\'t find: the notice was empty'
+        else:
+            where = 'pieces the notice doesn\'t hold (made by a script?)'
         add('floater', '.' + cls, f'.{cls} floats over the page, with {where}', snippet(*entry['text']))
 
     lowered = (script or '').lower()
@@ -467,8 +467,9 @@ def report(found_new, first, checked, unreadable, broken):
                 lines += [f'- {what}' for what, _ in items[:MAX_LISTED]]
                 if len(items) > MAX_LISTED:
                     lines.append(f'- and {len(items) - MAX_LISTED} more like these')
-                lines += ['', 'Code' + (' (the first few)' if len(items) > MAX_CODE_SAMPLES else '') + ':', '```',
-                          '\n\n'.join(code for _, code in items[:MAX_CODE_SAMPLES]), '```', '']
+                codes = list(dict.fromkeys(code for _, code in items))  # one rule can make several
+                lines += ['', 'Code' + (' (the first few)' if len(codes) > MAX_CODE_SAMPLES else '') + ':', '```',
+                          '\n\n'.join(codes[:MAX_CODE_SAMPLES]), '```', '']
     if unreadable:
         lines += ['Couldn\'t read: ' + ', '.join(f'{c} ({why})' for c, why in sorted(unreadable.items())), '']
     text = '\n'.join(lines)

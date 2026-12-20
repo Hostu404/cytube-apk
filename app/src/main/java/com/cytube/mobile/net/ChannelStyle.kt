@@ -340,7 +340,11 @@ data class TextLook(
     /** The kind of typeface it asks for, of those every phone has:
      *  "monospace", "serif" or "cursive"; "sans-serif" for the usual. No
      *  font is ever downloaded. */
-    val fontFamily: String? = null
+    val fontFamily: String? = null,
+    /** How it moves (a shake, a spin, a marquee): see TextMotion. Whether
+     *  it does where it's drawn is up to how it's shown there (see
+     *  TextMotion.applying). */
+    val motion: TextMotion? = null
 ) {
     /** These, with [under]'s for whatever these don't set. */
     fun over(under: TextLook): TextLook = TextLook(
@@ -357,7 +361,8 @@ data class TextLook(
         letterSpacingEm ?: under.letterSpacingEm,
         smallCaps ?: under.smallCaps,
         textCase ?: under.textCase,
-        fontFamily ?: under.fontFamily
+        fontFamily ?: under.fontFamily,
+        motion ?: under.motion
     )
 
     /** Whether its colour or glow changes over time (see [colorAt] and
@@ -602,7 +607,11 @@ data class CssKeyframe(
     /** Its text colour (ARGB), for a chat text colour animation. */
     val color: Int? = null,
     /** Its text's glow or shadow (text-shadow), for a glow that moves. */
-    val shadow: TextShadow? = null
+    val shadow: TextShadow? = null,
+    /** Its offsets (left, top; right and bottom as negative ones), for
+     *  text that moves from where it sits (see TextMotion). */
+    val left: CssValue? = null,
+    val top: CssValue? = null
 )
 
 data class CssAnimation(
@@ -1264,7 +1273,7 @@ private class CssReader(
         val looks = HashMap<String, TextLook>()
         // Each class on its own: one that can't be read is left out alone.
         for ((name, decls) in byClass) {
-            runCatching { textLook(withVars(decls, vars)) }.getOrNull()?.let { looks[name] = it }
+            runCatching { textLook(withVars(decls, vars), moving = true) }.getOrNull()?.let { looks[name] = it }
         }
         return looks
     }
@@ -1352,15 +1361,45 @@ private class CssReader(
 
     /** What of [decls] chat text can show, its colour animation included;
      *  null for nothing. */
-    private fun textLook(decls: Map<String, String>): TextLook? {
+    private fun textLook(decls: Map<String, String>, moving: Boolean = false): TextLook? {
         // A colour animation: one whose keyframes set the colour, or turn
         // the hue of one it has.
         val look = textLookOf(decls) ?: TextLook()
-        val anim = animation(decls)?.takeIf { a ->
+        val animation = animation(decls)
+        val anim = animation?.takeIf { a ->
             a.keyframes.any { it.color != null || it.shadow != null } ||
                 (look.color != null && a.keyframes.any { k -> k.filter?.any { it.name == "hue-rotate" } == true })
         }
-        return look.copy(animation = anim).takeIf { it != TextLook() }
+        // Motion for chat text only ([moving]): a name or the user list is
+        // drawn just as it was.
+        val motion = if (moving) textMotion(decls, animation) else null
+        return look.copy(animation = anim, motion = motion).takeIf { it != TextLook() }
+    }
+
+    /** How [decls] move text, with [animation] (theirs): a transform, still
+     *  or animated, or offsets that are animated (see TextMotion); null if
+     *  they don't. */
+    private fun textMotion(decls: Map<String, String>, animation: CssAnimation?): TextMotion? {
+        val position = decls["position"]?.trim()?.lowercase()
+        // Taken out of the line (a decoration placed over the page), not
+        // text that moves in it.
+        if (position == "absolute" || position == "fixed") return null
+        val transform = decls["transform"]?.let(::functions).orEmpty().takeUnless { isStill(it) }.orEmpty()
+        val moving = animation?.takeIf { a -> a.keyframes.any { it.transform != null || it.left != null || it.top != null } }
+        val left = (offsetValue(decls["left"]) ?: offsetValue(decls["right"])?.let { CssValue(-it.number, it.unit) })
+            ?.takeIf { it.number != 0f }
+        val top = (offsetValue(decls["top"]) ?: offsetValue(decls["bottom"])?.let { CssValue(-it.number, it.unit) })
+            ?.takeIf { it.number != 0f }
+        // Something that moves, or is turned: a nudge alone (position:
+        // relative; top: 1px) stays part of its line, as it always was here.
+        if (transform.isEmpty() && moving == null) return null
+        val (ox, oy) = decls["transform-origin"]?.let(::origin) ?: (0.5f to 0.5f)
+        return TextMotion(
+            EmoteStyle(transform = transform, originX = ox, originY = oy, animation = moving),
+            left = left, top = top,
+            display = decls["display"]?.trim()?.lowercase()?.substringBefore(' '),
+            position = position
+        )
     }
 
     /** The page's background and the notice's, from [list], its CSS
@@ -1491,13 +1530,15 @@ private class CssReader(
             val opacity = decls["opacity"]?.let(::amount)
             val color = decls["color"]?.let(::parseColorAlpha)
             val shadow = decls["text-shadow"]?.let(::textShadow)
+            val left = offsetValue(decls["left"]) ?: offsetValue(decls["right"])?.let { CssValue(-it.number, it.unit) }
+            val top = offsetValue(decls["top"]) ?: offsetValue(decls["bottom"])?.let { CssValue(-it.number, it.unit) }
             for (sel in selector.split(',')) {
                 val offset = when (val s = sel.trim().lowercase()) {
                     "from" -> 0f
                     "to" -> 1f
                     else -> s.removeSuffix("%").toFloatOrNull()?.div(100f)
                 } ?: continue
-                frames.add(CssKeyframe(offset.coerceIn(0f, 1f), transform, filter, opacity, color, shadow))
+                frames.add(CssKeyframe(offset.coerceIn(0f, 1f), transform, filter, opacity, color, shadow, left, top))
             }
         }
         return frames.sortedBy { it.offset }
@@ -2266,6 +2307,26 @@ private fun cssValue(token: String): CssValue? {
 }
 
 private fun amount(token: String): Float? = cssValue(token)?.amount()
+
+/** An offset (left, top) as written: -25%, 10px, 0; null for auto, a
+ *  calc() or anything else. */
+private fun offsetValue(value: String?): CssValue? {
+    val token = value?.trim()?.lowercase()?.split(WHITESPACE)?.firstOrNull() ?: return null
+    return cssValue(token)?.takeIf { it.number.isFinite() && it.unit in OFFSET_UNITS }
+}
+
+private val OFFSET_UNITS = setOf("", "px", "%", "em", "rem")
+
+/** Whether [transform] leaves what it's on as it was: rotate(360deg),
+ *  scale(1), translate(0) and the like. */
+private fun isStill(transform: List<CssFn>): Boolean {
+    if (transform.isEmpty()) return true
+    val f = EmoteStyle(transform = transform).frameAt(0L, 100f, 100f, 1f)
+    fun turnless(deg: Float) = abs(deg % 360f).let { it < 0.01f || it > 359.99f }
+    return abs(f.translationX) < 0.01f && abs(f.translationY) < 0.01f &&
+        abs(f.scaleX - 1f) < 0.001f && abs(f.scaleY - 1f) < 0.001f &&
+        turnless(f.rotationZ) && turnless(f.rotationX) && turnless(f.rotationY)
+}
 
 private fun px(token: String): Float? = cssValue(token.trim().split(WHITESPACE).first())?.number
 
