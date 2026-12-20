@@ -193,6 +193,15 @@ The app asks YouTube's player API for a video's HLS stream the way [yt-dlp](http
 
 To turn it off yourself, set `"enabled"` to `false` in the file on GitHub: phones pick it up within 12 hours, and the workflow leaves it off until you set it back to `true`. A video that can't play natively plays in YouTube's embedded player, and after three in a row the app stops trying for an hour. Search Logcat for `CyTubeYouTube` to see why a video fell back.
 
+### The Watch workflow
+
+The **Watch** workflow emails what needs a look, and nothing else:
+
+* **Channels** (Mondays and Thursdays): it checks the channels listed in [`.github/watch.json`](.github/watch.json) for notable effects the app doesn't show yet. That means moving text, animated or filtered parts of the page, decorations over it, falling or floating things the app's snow doesn't draw, and effects done by a channel's script. Small changes like fonts or colours never count. Each effect is reported once per channel, with the CSS that makes it.
+* **YouTube** (every day): it asks YouTube for two public videos exactly as the app does, with [`youtube-clients.json`](youtube-clients.json). It emails when the app's own player stops working (two checks in a row) and when it works again.
+
+It sends mail through an account set in the repository's secrets: `MAIL_TO` (where it goes), `MAIL_USERNAME` and `MAIL_PASSWORD` (the account it's sent from; for Gmail, an app password), and optionally `MAIL_SERVER` and `MAIL_PORT`. Without them, each run's summary on GitHub still has the report.
+
 ---
 
 ## Credits

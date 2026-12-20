@@ -1,0 +1,127 @@
+# Keeps an eye on what the app depends on and emails only what needs a look
+# (see .github/scripts/watch.py):
+#  - channels (Mondays and Thursdays): notable effects channels use that the
+#    app doesn't show yet (moving text, animated or filtered parts of the
+#    page, decorations over it, things floating over it the app's snow doesn't
+#    draw, effects done by a channel's script). Never small changes like
+#    fonts or colours. Which channels: .github/watch.json.
+#  - youtube (every day): whether YouTube in the app's own player still gets a
+#    stream with youtube-clients.json, as the app asks for it.
+#
+# The email needs these repository secrets (Settings → Secrets and variables →
+# Actions): MAIL_TO (where it goes), MAIL_USERNAME and MAIL_PASSWORD (the
+# account it's sent from: for Gmail, an app password), and optionally
+# MAIL_SERVER and MAIL_PORT (smtp.gmail.com and 465 if not set). Without them
+# each run's summary still has the report.
+#
+# The checks read what channels and YouTube send (untrusted) with no secrets;
+# only the mail job has them, and it reads nothing but the reports, as text.
+name: Watch
+
+on:
+  schedule:
+    - cron: "27 6 * * 1,4"   # channels: 06:27 UTC, Mondays and Thursdays
+    - cron: "17 7 * * *"     # YouTube: 07:17 UTC, every day
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: watch
+  cancel-in-progress: false
+
+jobs:
+  channels:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '27 6 * * 1,4'
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+      # What the last check found, so only what's new is reported. Checked
+      # twice a week, so GitHub never clears it for going unused.
+      - name: Last check's findings
+        uses: actions/cache/restore@v4
+        with:
+          path: .watch-channels
+          key: watch-channels-${{ github.run_id }}
+          restore-keys: watch-channels-
+      - name: Check the channels
+        run: python3 -I -B .github/scripts/watch.py channels .github/watch.json .watch-channels/state.json "$RUNNER_TEMP/report"
+      - name: Remember what was found
+        uses: actions/cache/save@v4
+        with:
+          path: .watch-channels
+          key: watch-channels-${{ github.run_id }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: report-channels
+          path: ${{ runner.temp }}/report
+          retention-days: 30
+
+  youtube:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 7 * * *'
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+      - name: Last check's result
+        uses: actions/cache/restore@v4
+        with:
+          path: .watch-youtube
+          key: watch-youtube-${{ github.run_id }}
+          restore-keys: watch-youtube-
+      - name: Check YouTube in the app's own player
+        run: python3 -I -B .github/scripts/watch.py youtube youtube-clients.json .watch-youtube/state.json "$RUNNER_TEMP/report"
+      - name: Remember the result
+        uses: actions/cache/save@v4
+        with:
+          path: .watch-youtube
+          key: watch-youtube-${{ github.run_id }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: report-youtube
+          path: ${{ runner.temp }}/report
+          retention-days: 30
+
+  mail:
+    needs: [channels, youtube]
+    if: ${{ !cancelled() }}
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        # Only the checks that ran left a report.
+        continue-on-error: true
+        with:
+          pattern: report-*
+          path: reports
+      - name: Email anything that needs a look
+        env:
+          MAIL_SERVER: ${{ secrets.MAIL_SERVER }}
+          MAIL_PORT: ${{ secrets.MAIL_PORT }}
+          MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          CHANNELS_RESULT: ${{ needs.channels.result }}
+          YOUTUBE_RESULT: ${{ needs.youtube.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I -B .github/scripts/watch.py mail reports

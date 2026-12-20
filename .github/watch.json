@@ -1,0 +1,4 @@
+{
+  "_how": "The channels .github/workflows/watch.yml checks on Mondays and Thursdays for notable effects the app doesn't show yet (see .github/scripts/watch.py): only these, the ones whose CSS the app's channel looks were built from. dbn is left out on purpose: it changes all the time. The email goes to the MAIL_TO repository secret.",
+  "watch": ["sneedtv", "v4c", "420Grindhouse", "afterparty", "spookyvision", "Channel-Z", "The-Kinoplex"]
+}
