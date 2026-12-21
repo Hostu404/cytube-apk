@@ -14,7 +14,6 @@ import com.cytube.mobile.data.WebViewLogin
 import com.cytube.mobile.di.Graph
 import com.cytube.mobile.di.separate
 import com.cytube.mobile.player.BandwidthEstimate
-import com.cytube.mobile.net.ChannelEffects
 import com.cytube.mobile.player.YouTubeClients
 import com.cytube.mobile.ui.channel.SharedEmotes
 import com.cytube.mobile.ui.isTvDevice
@@ -44,8 +43,6 @@ class CyTubeApp : Application(), ImageLoaderFactory {
         // kept on the phone, and the file on GitHub when that's due (see
         // YouTubeClients). Also in the background.
         YouTubeClients.start(this)
-        // Extra CSS for channels' effects, the same way (see ChannelEffects).
-        ChannelEffects.start(this)
         // A login an earlier run gave Compatibility View's WebView that this
         // run doesn't have (not "Stay signed in"), taken back out. Also in
         // the background; nothing to do is one preferences read.

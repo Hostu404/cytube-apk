@@ -1,4 +1,0 @@
-{
-  "_how": "Additions to channels' CSS, read by the app after each channel's own stylesheets, with the same code (see the README's 'Channel effects without an update'). One entry per addition: the channel it's for (or \"all\"), why it's there, when it was added, and its CSS as a list of lines. Phones pick up a change within about a day, with no new version of the app. Only looks and motion are taken; anything that would hide messages or pictures, place things over the page or load anything is ignored. Remove an entry once the channel doesn't need it.",
-  "effects": []
-}

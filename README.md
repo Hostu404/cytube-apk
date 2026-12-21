@@ -138,7 +138,7 @@ There's no Play Store or Amazon Appstore listing — this is a hobby project, di
 * **The `ip-session` cookie** CyTube gives every visitor is kept, so a channel's wait for new visitors counts from your first visit rather than every reconnect. It holds your IP address and isn't tied to your account.
 * **Channels.** Their CSS is only read, and their scripts are never run. The app loads only what the channel's own page would: its stylesheets, its background picture (**Channel backgrounds** in Settings) and the pictures its CSS puts by names.
 * **YouTube.** The app's own player uses the anonymous visitor cookies YouTube hands out, as yt-dlp does, kept in memory only.
-* **This repository.** At most twice a day the app downloads two small files from it on GitHub: [`youtube-clients.json`](youtube-clients.json) and [`channel-effects.json`](channel-effects.json). Nothing about you is sent with them.
+* **This repository.** At most twice a day the app downloads one small file from it on GitHub, [`youtube-clients.json`](youtube-clients.json). Nothing about you is sent with it.
 * **Your home network is off limits.** Nothing a channel links to can make the app connect to your router, a NAS, other devices at home or the phone itself (a proxy you use still works), so a video hosted on your home network won't play.
 
 The full source code is in this repository for anyone to inspect.
@@ -193,25 +193,6 @@ Release builds are signed only if you add a `keystore.properties` file (see `key
 The app asks YouTube's player API for a video's HLS stream the way [yt-dlp](https://github.com/yt-dlp/yt-dlp) does without YouTube's JavaScript: as one of YouTube's own apps (a "client"). Which client, and what it sends, come from [`youtube-clients.json`](youtube-clients.json), which the app reads from this repository at most twice a day and keeps a copy of (falling back to the values it was built with). The **YouTube clients** workflow updates it daily from the latest yt-dlp, committing only when the clients change. yt-dlp runs in a job that can't change the repository; a second job, which runs nothing it downloads, checks the result against the app's own rules and commits only that file. If yt-dlp's data isn't as expected, the run fails, leaves the file alone and GitHub emails you; if yt-dlp has no such client any more, the file turns the feature off.
 
 To turn it off yourself, set `"enabled"` to `false` in the file on GitHub: phones pick it up within 12 hours, and the workflow leaves it off until you set it back to `true`. A video that can't play natively plays in YouTube's embedded player, and after three in a row the app stops trying for an hour. Search Logcat for `CyTubeYouTube` to see why a video fell back.
-
-### Channel effects without an update
-
-[`channel-effects.json`](channel-effects.json) is a list of additions to channels' CSS, for effects that need more than a channel's own stylesheets (a script that switches them on, say). The app reads it from this repository at most twice a day, keeps the last good copy, and adds each addition after the channel's own stylesheets, read by the same code, so anything the app can draw from CSS can be switched on or fixed without a new version. One entry per addition:
-
-```json
-{
-  "channel": "somechannel",
-  "why": "Its script sets its marquee moving, and the app never runs scripts.",
-  "added": "2026-12-20",
-  "css": [".marquee { position: relative }"]
-}
-```
-
-`"channel"` is a channel's name, or `"all"`. Only looks and motion are taken (colours, text styles, transforms, animations and `position: relative` offsets); anything that would hide messages or pictures, place things over the page or load anything is ignored. Remove an entry once its channel no longer needs it. A change to the file doesn't start a nightly build.
-
-**Adding an effect a Watch email reports:**
-1. If the app already draws that kind of effect from CSS, add an entry to `channel-effects.json`. Phones have it within a day.
-2. If it's a new kind of effect, it needs code: one file for the new kind (as [`TextMotion.kt`](app/src/main/java/com/cytube/mobile/net/TextMotion.kt) is for moving text), read from any channel's CSS rather than one channel's, with tests. Then take that kind off the Watch's list (`effects()` in [`watch.py`](.github/scripts/watch.py)). It ships in the next nightly.
 
 ### The Watch workflow
 

@@ -16,7 +16,6 @@ import com.cytube.mobile.data.RecentEmotesStore
 import com.cytube.mobile.data.SettingsStore
 import com.cytube.mobile.data.isIgnoredName
 import com.cytube.mobile.di.Graph
-import com.cytube.mobile.net.ChannelEffects
 import com.cytube.mobile.net.*
 import com.cytube.mobile.player.BandwidthEstimate
 import com.cytube.mobile.player.NativePlayerHandle
@@ -43,7 +42,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -498,9 +496,6 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
      *  what everything drawn in chat comes from. */
     private var pageStyle: ChannelStyle = ChannelStyle.EMPTY
     private var pageStyleJob: Job? = null
-    /** Reads the channel's look again when channel-effects.json brings
-     *  something new (see ChannelEffects); started with the first read. */
-    private var effectsFileWatch: Job? = null
     /** Which of [linkedStyles] have been fetched since the latest join. */
     private val linkedFresh = HashSet<String>()
     private var linkedStylesJob: Job? = null
@@ -662,9 +657,6 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
      * in chat from it. A newer read replaces one still going.
      */
     private fun readPageStyle() {
-        if (effectsFileWatch == null) {
-            effectsFileWatch = viewModelScope.launch { ChannelEffects.current.drop(1).collect { readPageStyle() } }
-        }
         pageStyleJob?.cancel()
         pageStyleJob = viewModelScope.launch {
             val page = pageAddress()
@@ -674,12 +666,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                 webAddress(externalCssUrl), ownStyle.imports, scriptStylesheets
             ) { url -> linkedStyles[url]?.imports.orEmpty() }
             val own = ownCss
-            val linked = order.mapNotNull { url -> if (url == null) own to page else linkedCss[url]?.let { it to url } }
-            // Then any extra CSS for it from channel-effects.json, last so
-            // it has the final say (see ChannelEffects).
-            ChannelEffects.refreshIfDue()
-            val extra = ChannelEffects.cssFor(_state.value.channel)
-            val sheets = if (extra.isEmpty()) linked else linked + (extra to null)
+            val sheets = order.mapNotNull { url -> if (url == null) own to page else linkedCss[url]?.let { it to url } }
             pageStyle = withContext(Dispatchers.Default) { ChannelStyle.parsePage(sheets, page) }
             refreshTextStyles()
             refreshNameLooks()

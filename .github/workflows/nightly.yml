@@ -1,9 +1,8 @@
 # Builds a signed release APK every night and publishes it as the "nightly"
 # pre-release on GitHub, replacing the previous night's. Skipped when nothing
-# has been pushed since the last nightly (a change to youtube-clients.json or
-# channel-effects.json alone doesn't count: the app reads those from GitHub).
-# Can also be run by hand from the Actions tab (Nightly build → Run workflow),
-# which always builds.
+# has been pushed since the last nightly (a change to youtube-clients.json
+# alone doesn't count: see youtube-clients.yml). Can also be run by hand from the
+# Actions tab (Nightly build → Run workflow), which always builds.
 #
 # Needs three repository secrets (Settings → Secrets and variables →
 # Actions → Secrets):
@@ -64,12 +63,11 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           last=$(git rev-parse -q --verify "refs/tags/nightly^{commit}" || true)
-          # A change to youtube-clients.json or channel-effects.json alone
-          # needs no new APK: the app reads those files from GitHub (see
-          # youtube-clients.yml and ChannelEffects).
+          # A change to youtube-clients.json alone needs no new APK: the app
+          # reads that file from GitHub (see youtube-clients.yml).
           if [ "$EVENT" = "schedule" ] && [ -n "$last" ] &&
-             git diff --quiet "$last" HEAD -- . ':(exclude)youtube-clients.json' ':(exclude)channel-effects.json'; then
-            echo "Nothing new since the last nightly (bar youtube-clients.json and channel-effects.json); skipping."
+             git diff --quiet "$last" HEAD -- . ':(exclude)youtube-clients.json'; then
+            echo "Nothing new since the last nightly (bar youtube-clients.json); skipping."
             echo "build=false" >> "$GITHUB_OUTPUT"
           else
             echo "build=true" >> "$GITHUB_OUTPUT"
