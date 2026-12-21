@@ -724,7 +724,12 @@ fun ChatPanel(
     // or, over video, down their side by themselves.
     val messageList: @Composable (Modifier) -> Unit = { listModifier ->
         Box(listModifier) {
-        if (snowfall != null && !overVideo) SnowLayer(snowfall, Modifier.matchParentSize())
+        // The snow, under the messages; but over the list's top fade (the
+        // page's colour laid over its top edge, while there's more above),
+        // which would hide it there.
+        val snow = if (snowfall != null && !overVideo) rememberSnow(snowfall) else null
+        val fading = snow != null && listState.canScrollBackward
+        if (snow != null) SnowLayer(snow, Modifier.matchParentSize(), from = if (fading) CHAT_TOP_FADE else 0.dp)
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize()
@@ -862,6 +867,9 @@ fun ChatPanel(
                 )
             }
         }
+        // The snow's top part, over the fade (see above), so it falls in
+        // plain view there too; each flake drawn by one part or the other.
+        if (fading) SnowLayer(snow, Modifier.matchParentSize(), until = CHAT_TOP_FADE)
         // Qualified: inside a Box inside a Column, the bare name resolves to
         // ColumnScope's version, which can't be called from the Box.
         androidx.compose.animation.AnimatedVisibility(

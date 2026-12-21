@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -13,12 +14,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.withRotation
 import com.cytube.mobile.net.Snowfall
 import kotlinx.coroutines.delay
@@ -47,23 +51,13 @@ private const val SNOW_FRAME_MS = 33L
  * in battery saver; and nothing at all while it isn't on screen.
  */
 @Composable
-internal fun SnowLayer(snow: Snowfall, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val saving = remember { context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true }
-    if (saving) return
+internal fun SnowLayer(state: SnowState, modifier: Modifier = Modifier, from: Dp = 0.dp, until: Dp = Dp.Infinity) {
+    val snow = state.snow
     val density = LocalDensity.current.density
-    var elapsed by remember(snow) { mutableLongStateOf(0L) }
-    LaunchedEffect(snow) {
-        val start = SystemClock.uptimeMillis()
-        while (true) {
-            delay((SNOW_FRAME_MS - SystemClock.uptimeMillis() % SNOW_FRAME_MS).milliseconds)
-            withFrameMillis { }
-            elapsed = SystemClock.uptimeMillis() - start
-        }
-    }
-    // As many as suit the space it falls in, once that's known.
-    var area by remember { mutableStateOf(IntSize.Zero) }
-    val count = SnowLook.count(snow.flakes.size, area.width / density, area.height / density)
+    // As many as suit the space it falls in, once that's known. Each layer
+    // of the same snow works out the same flakes (see Flake), so its parts
+    // line up.
+    val count = SnowLook.count(snow.flakes.size, state.area.width / density, state.area.height / density)
     val flakes = remember(snow, count) { List(count) { Flake(it, count, snow) } }
     val paint = remember(snow) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -73,13 +67,18 @@ internal fun SnowLayer(snow: Snowfall, modifier: Modifier = Modifier) {
     }
     val opaque = remember(snow) { (snow.floater.color ?: 0xFFFFFFFF.toInt()) ushr 24 }
     val floater = snow.floater
-    Canvas(modifier.onSizeChanged { area = it }) {
-        val t = elapsed
+    Canvas(modifier.onSizeChanged { state.area = it }) {
+        val t = state.elapsed
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
         val sway = floater.swayPx * density * SnowLook.swayFactor(w / density)
-        drawIntoCanvas { canvas ->
+        // Only its part of the space ([from] to [until] down it), where
+        // another layer of the same snow draws the rest.
+        val top = from.toPx().coerceIn(0f, h)
+        val bottom = if (until == Dp.Infinity) h else until.toPx().coerceIn(top, h)
+        if (bottom <= top) return@Canvas
+        clipRect(top = top, bottom = bottom) { drawIntoCanvas { canvas ->
             val nc = canvas.nativeCanvas
             for (f in flakes) {
                 // From just above the top to just below the bottom, a little
@@ -112,8 +111,40 @@ internal fun SnowLayer(snow: Snowfall, modifier: Modifier = Modifier) {
                     nc.drawText(f.glyph, x, y, paint)
                 }
             }
+        } }
+    }
+}
+
+/**
+ * One snowfall over the chat: its clock, and the space it falls in, shared by
+ * every SnowLayer that draws a part of it (under the messages, and over the
+ * list's top fade, which would hide it), so they move as one. See
+ * rememberSnow.
+ */
+@Stable
+internal class SnowState(val snow: Snowfall) {
+    internal var elapsed by mutableLongStateOf(0L)
+    internal var area by mutableStateOf(IntSize.Zero)
+}
+
+/** [snow] falling, its clock running (about 30 times a second, by the clock,
+ *  not Android's animation settings); null in battery saver, when there's
+ *  none. */
+@Composable
+internal fun rememberSnow(snow: Snowfall): SnowState? {
+    val context = LocalContext.current
+    val saving = remember { context.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true }
+    if (saving) return null
+    val state = remember(snow) { SnowState(snow) }
+    LaunchedEffect(state) {
+        val start = SystemClock.uptimeMillis()
+        while (true) {
+            delay((SNOW_FRAME_MS - SystemClock.uptimeMillis() % SNOW_FRAME_MS).milliseconds)
+            withFrameMillis { }
+            state.elapsed = SystemClock.uptimeMillis() - start
         }
     }
+    return state
 }
 
 /**
