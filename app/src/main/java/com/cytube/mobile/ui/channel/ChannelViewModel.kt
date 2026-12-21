@@ -246,6 +246,8 @@ data class ChannelUiState(
     val groupChat: Boolean = false,
     /** See Settings.channelBackgrounds. */
     val channelBackgrounds: Boolean = true,
+    /** See Settings.fallingEffects. */
+    val fallingEffects: Boolean = true,
     /** See Settings.modHat and Settings.showShadowChat. */
     val modHat: Boolean = false,
     val showShadowChat: Boolean = false,
@@ -794,6 +796,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                 pipEnabled = settings.pipEnabled,
                 groupChat = settings.groupChat,
                 channelBackgrounds = settings.channelBackgrounds,
+                fallingEffects = settings.fallingEffects,
                 modHat = settings.modHat,
                 showShadowChat = settings.showShadowChat,
                 nicoEmotesOnly = settings.nicoEmotesOnly,
@@ -847,6 +850,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                         if (it.showEmotes == s.showEmotes && it.pipEnabled == s.pipEnabled &&
                             it.groupChat == s.groupChat &&
                             it.channelBackgrounds == s.channelBackgrounds &&
+                            it.fallingEffects == s.fallingEffects &&
                             it.modHat == s.modHat && it.showShadowChat == s.showShadowChat &&
                             it.nicoEmotesOnly == s.nicoEmotesOnly &&
                             it.nicoTextOnly == s.nicoTextOnly &&
@@ -865,6 +869,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                             pipEnabled = it.pipEnabled,
                             groupChat = it.groupChat,
                             channelBackgrounds = it.channelBackgrounds,
+                            fallingEffects = it.fallingEffects,
                             modHat = it.modHat,
                             showShadowChat = it.showShadowChat,
                             nicoEmotesOnly = it.nicoEmotesOnly,

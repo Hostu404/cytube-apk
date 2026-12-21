@@ -874,7 +874,7 @@ fun ChannelScreen(
                             chatFilter = state.chatFilters.messages,
                             nameFlairs = state.nameFlairs,
                             // Snow, with channel backgrounds on in Settings.
-                            snowfall = state.snowfall.takeIf { state.channelBackgrounds },
+                            snowfall = state.snowfall.takeIf { state.fallingEffects },
                             drinkCount = state.drinkCount,
                             nameColors = state.nameColors,
                             coolingDown = state.chatCoolingDown,
@@ -1073,7 +1073,7 @@ fun ChannelScreen(
                             chatFilter = state.chatFilters.messages,
                             nameFlairs = state.nameFlairs,
                             // Snow, with channel backgrounds on in Settings.
-                            snowfall = state.snowfall.takeIf { state.channelBackgrounds },
+                            snowfall = state.snowfall.takeIf { state.fallingEffects },
                             drinkCount = state.drinkCount,
                             nameColors = state.nameColors,
                             groupMessages = state.groupChat,
@@ -1532,7 +1532,7 @@ fun ChannelScreen(
                 chatFilter = state.chatFilters.messages,
                 nameFlairs = state.nameFlairs,
                 // Snow, with channel backgrounds on in Settings.
-                snowfall = state.snowfall.takeIf { state.channelBackgrounds },
+                snowfall = state.snowfall.takeIf { state.fallingEffects },
                 drinkCount = state.drinkCount,
                 nameColors = state.nameColors,
                 groupMessages = state.groupChat,

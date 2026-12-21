@@ -73,6 +73,10 @@ data class Settings(
     /** A channel's own background picture behind the top of its screen
      *  (see ChannelBackdrop). Phone only; on by default. */
     val channelBackgrounds: Boolean = true,
+    /** Snow and other things a channel sets falling over its screen (see
+     *  Snowfall). Phone only. Until it's switched, as Channel backgrounds is
+     *  set, which the snow followed before this switch. */
+    val fallingEffects: Boolean = true,
     /** A moderator's own messages show their name in their rank's colour
      *  (the website's "mod hat"). Off by default, as there. Switched in the
      *  channel's Moderation menu, not on the Settings screen. */
@@ -153,6 +157,13 @@ val HYBRID_CHAT_TEXT_SIZE_RANGE = 0.8f..2f
  *  off). */
 internal fun devModeOf(found: Boolean?, purpleGuy: Boolean?): Boolean = found ?: (purpleGuy == true)
 
+/** Whether a channel's snow and the like show (Falling effects), from
+ *  what's saved: until the switch has been used, as Channel backgrounds is
+ *  set, which the snow followed before this switch, so nothing changes for
+ *  anyone; on by default. */
+internal fun fallingEffectsOf(falling: Boolean?, backgrounds: Boolean?): Boolean =
+    falling ?: backgrounds ?: true
+
 /** Whether the Niconico overlay is text only, from what's saved: never
  *  together with emotes only, which wins should both somehow be saved on
  *  (as in CyTube Plus, whose emotes only is checked first). */
@@ -220,6 +231,7 @@ class SettingsStore(private val context: Context) {
             youTubeNative = p[YOUTUBE_NATIVE] ?: true,
             groupChat = p[GROUP_CHAT] ?: false,
             channelBackgrounds = p[CHANNEL_BACKGROUNDS] ?: true,
+            fallingEffects = fallingEffectsOf(p[FALLING_EFFECTS], p[CHANNEL_BACKGROUNDS]),
             modHat = p[MOD_HAT] ?: false,
             showShadowChat = p[SHOW_SHADOW_CHAT] ?: false,
             nicoEmotesOnly = p[NICO_EMOTES_ONLY] ?: false,
@@ -249,6 +261,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setYouTubeNative(v: Boolean) = save { it[YOUTUBE_NATIVE] = v }
     suspend fun setGroupChat(v: Boolean) = save { it[GROUP_CHAT] = v }
     suspend fun setChannelBackgrounds(v: Boolean) = save { it[CHANNEL_BACKGROUNDS] = v }
+    suspend fun setFallingEffects(v: Boolean) = save { it[FALLING_EFFECTS] = v }
     suspend fun setModHat(v: Boolean) = save { it[MOD_HAT] = v }
     suspend fun setShowShadowChat(v: Boolean) = save { it[SHOW_SHADOW_CHAT] = v }
     // Emotes only and text only can't both be on: turning one on turns the
@@ -356,6 +369,7 @@ class SettingsStore(private val context: Context) {
         val YOUTUBE_NATIVE = booleanPreferencesKey("youtube_native")
         val GROUP_CHAT = booleanPreferencesKey("group_chat")
         val CHANNEL_BACKGROUNDS = booleanPreferencesKey("channel_backgrounds")
+        val FALLING_EFFECTS = booleanPreferencesKey("falling_effects")
         val MOD_HAT = booleanPreferencesKey("mod_hat")
         val SHOW_SHADOW_CHAT = booleanPreferencesKey("show_shadow_chat")
         val NICO_EMOTES_ONLY = booleanPreferencesKey("nico_emotes_only")

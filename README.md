@@ -85,7 +85,7 @@ The channel's chat over fullscreen video, down one side, and fully usable: scrol
 * Add videos to the playlist from a link (phone), with **Play next** if the channel allows it. Links from your phone's share sheet work as they are: YouTube mobile, Shorts and `youtu.be` links, links pasted with a title around them, and short links like `t.co`
 * Vote in polls; results stay visible after a poll closes
 * User list, channel notice, password-protected channels and guest access
-* The channel's own style, read from its CSS as on the website and updated as soon as the channel changes it: staff and per-person name colours (in chat and the user list), name flair such as a 🎂 by someone's name on their birthday, chat text styles and glows, text that shakes, spins, pulses or scrolls, a black-and-white or tinted chat during events, falling snow, emote effects and emote limits, and messages the channel hides
+* The channel's own style, read from its CSS as on the website and updated as soon as the channel changes it: staff and per-person name colours (in chat and the user list), name flair such as a 🎂 by someone's name on their birthday, chat text styles and glows, text that shakes, spins, pulses or scrolls, a black-and-white or tinted chat during events, falling snow (**Falling effects** in Settings), emote effects and emote limits, and messages the channel hides
 * The channel page uses CyTube's familiar Slate greys, toned down for comfortable viewing
 * Tap the channel name to refresh chat and playback
 * Opens `cytu.be/r/<channel>` links straight into the app

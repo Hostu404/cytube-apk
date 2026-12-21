@@ -118,6 +118,12 @@ fun SettingsScreen(
                     checked = settings.channelBackgrounds
                 ) { scope.launch { store.setChannelBackgrounds(it) } }
 
+                SwitchRow(
+                    title = "Falling effects",
+                    subtitle = "Show snow and other things a channel sets falling over its page.",
+                    checked = settings.fallingEffects
+                ) { scope.launch { store.setFallingEffects(it) } }
+
                 // Prince in the home search bar (see Prince), on whichever
                 // theme is picked above.
                 SwitchRow(title = "cot", checked = settings.cot) {
