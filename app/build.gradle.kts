@@ -28,8 +28,8 @@ android {
         applicationId = "com.cytube.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 33
-        versionName = "b&"
+        versionCode = 34
+        versionName = "comfy"
         // Nightly builds (.github/workflows/nightly.yml) pass
         // -PnightlyBuild=<the night>, so the home screen shows which night an
         // APK is from, e.g. "scully nightly 4 Nov". (Its commit is in the
