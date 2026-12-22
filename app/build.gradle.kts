@@ -19,10 +19,10 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "com.cytube.mobile"
-    // 37 because current Compose libraries require it; targetSdk stays at 35
+    // 37.1 because current Compose libraries require it; targetSdk stays at 35
     // until the app has been checked against the newer platforms' behaviour
-    // changes.
-    compileSdk = 37
+    // changes. (The workflows install the same one: ci.yml and nightly.yml.)
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = "com.cytube.mobile"
@@ -107,6 +107,10 @@ dependencies {
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.material3)
+    // Material 3 stays at the version in libs.versions.toml, not the BOM's.
+    // The line above holds only its name: the code is in material3-android,
+    // which the BOM raises separately unless it's held as well.
+    constraints { implementation(libs.androidx.material3.android) }
     implementation(libs.androidx.material.icons.extended)
     // Stable collection types Compose's compiler can actually recognize as
     // immutable (a plain List/Map param forces every composable that takes

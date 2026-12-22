@@ -54,6 +54,11 @@ import kotlin.time.Duration.Companion.milliseconds
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    /** The settings as they are, from whoever has them read already (see
+     *  MainActivity): the page opens on these. Without them it opened on the
+     *  app's own defaults for a moment, and every switch set otherwise was
+     *  seen sliding over. */
+    saved: Settings? = null,
     /** The purple guy's switch (Developer mode, at the bottom; see DevMode) has
      *  just been turned on, or Developer mode found: he swings in (see
      *  PurpleGuyState.switchedOn). */
@@ -69,7 +74,7 @@ fun SettingsScreen(
     // grouped chat messages, message recall, the ignored users list and the
     // Support links.
     val isTv = remember { isTvDevice(context) }
-    var settings by remember { mutableStateOf(Settings(syncAccuracy = defaultSyncAccuracy(context))) }
+    var settings by remember { mutableStateOf(saved ?: Settings(syncAccuracy = defaultSyncAccuracy(context))) }
 
     LaunchedEffect(Unit) { store.settings.collect { settings = it } }
     var ignoredUsers by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -449,16 +454,20 @@ private fun SliderRow(
     onChange: (Float) -> Unit
 ) {
     val focusManager = LocalFocusManager.current
-    var shown by remember(value) { mutableFloatStateOf(value) }
+    // Where it's been moved to. From then on that's what it shows, not the setting: all that comes in
+    // then is its own steps, saved and back late (nothing else sets these while the page is open), and
+    // following those put the handle back a step under a held arrow, a quick press or a resting finger.
+    var moved by remember { mutableStateOf<Float?>(null) }
+    fun shown() = moved ?: value
     val save by rememberUpdatedState(onChange)
-    LaunchedEffect(shown) {
-        if (shown == value) return@LaunchedEffect
+    LaunchedEffect(moved) {
+        val to = moved ?: return@LaunchedEffect
         delay(SLIDER_SAVE_AFTER_MS.milliseconds)
-        save(shown)
+        save(to)
     }
     val textAlpha = Modifier.alpha(if (enabled) 1f else DISABLED_ALPHA)
     Column(Modifier.padding(start = Ma.MarginStart, end = Ma.MarginEnd, top = 8.dp, bottom = 8.dp)) {
-        Text(label(shown), style = MaterialTheme.typography.bodyLarge, modifier = textAlpha)
+        Text(label(shown()), style = MaterialTheme.typography.bodyLarge, modifier = textAlpha)
         if (subtitle != null) {
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = textAlpha)
         }
@@ -473,15 +482,15 @@ private fun SliderRow(
                         true
                     }
                     Key.DirectionLeft, Key.DirectionRight -> {
-                        if (event.type == KeyEventType.KeyUp) onChange(shown)
+                        if (event.type == KeyEventType.KeyUp) onChange(shown())
                         false
                     }
                     else -> false
                 }
             },
-            value = shown,
-            onValueChange = { shown = it },
-            onValueChangeFinished = { onChange(shown) },
+            value = shown(),
+            onValueChange = { moved = it },
+            onValueChangeFinished = { onChange(shown()) },
             valueRange = range,
             steps = steps
         )

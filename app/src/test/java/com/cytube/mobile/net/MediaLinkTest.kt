@@ -112,6 +112,46 @@ class MediaLinkTest {
         assertFalse(MediaLink.shouldFollowRedirects(p))
     }
 
+    // File names as people have them, with characters that strictly should
+    // have been escaped. A browser takes them, and so does the website; these
+    // came out as "couldn't tell what kind of video that link is".
+    @Test fun fileNamesWithBracketsAndStraySigns() {
+        for (link in listOf(
+            "https://example.com/Show%20[1080p].mp4",
+            "https://example.com/a|b.mp4",
+            "https://example.com/{x}.mp4",
+            "https://example.com/100%.mp4",
+            "https://example.com/film.mp4?x=[1]&y=2",
+            "https://my_host.example/film.mp4",
+            "https://bücher.example/film.mp4"
+        )) {
+            val p = parsed(link)
+            // As it was pasted, which is what the website sends.
+            assertEquals(MediaLink.Parsed("fi", link), p)
+            assertFalse(link, MediaLink.shouldFollowRedirects(p))
+        }
+        assertEquals("hl", parsed("https://example.com/live[1].m3u8").type)
+        assertEquals("cm", parsed("https://example.com/show[1].json?v=2").type)
+        assertEquals("rt", parsed("rtmp://example.com/live/key[1]").type)
+    }
+
+    @Test fun strayCharactersElsewhereInAKnownLink() {
+        assertEquals(MediaLink.Parsed("yt", "dQw4w9WgXcQ"), parsed("https://www.youtube.com/watch?v=dQw4w9WgXcQ&title=[a]|b"))
+        assertEquals(MediaLink.Parsed("gd", "1AbC_dEf-123"), parsed("https://drive.google.com/file/d/1AbC_dEf-123/view?name={x}#a?b"))
+        // PeerTube's id has the host in it: as a browser gives it.
+        assertEquals(
+            MediaLink.Parsed("pt", "xn--bcher-kva.example;abcdefghijklmnopqrstuv"),
+            parsed("https://bücher.example/w/abcdefghijklmnopqrstuv")
+        )
+    }
+
+    @Test fun whatIsNoAddressIsStillRefused() {
+        fails("https://")
+        fails("https://%/film.mp4")
+        fails("just some words")
+        fails("mailto:someone@example.com")
+    }
+
     @Test fun shortLinkIsFollowed() {
         val p = parsed("https://t.co/AbC123xyz")
         assertEquals("fi", p.type)

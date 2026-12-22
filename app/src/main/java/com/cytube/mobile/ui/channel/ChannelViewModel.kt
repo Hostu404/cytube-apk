@@ -933,12 +933,24 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
+            // Nothing retries this by itself, as Socket.IO does once there's
+            // a connection to retry: so reopening the app does, as when that
+            // gives up (see onAppVisibilityChanged).
+            reconnectGaveUp = true
             _state.value = _state.value.copy(
                 connection = ConnectionState.FAILED,
-                statusMessage = e.message ?: "Could not reach the channel"
+                // No network's own message is an address or a host name, no
+                // use to anyone.
+                statusMessage = if (e is java.io.IOException) cantReach else e.message ?: "Could not reach the channel"
             )
         }
     }
+
+    /** The channel can't be reached and nothing's trying any more: how to
+     *  retry by hand (refresh() reconnects when not connected), but on TV,
+     *  which has a button for it (see ChannelScreen's DisconnectedNotice). */
+    private val cantReach =
+        if (isTv) "Can't reach the channel" else "Can't reach the channel — tap its name to retry"
 
     /** The channel password the user entered this visit, for rejoining. */
     private var channelPassword: String? = null
@@ -1116,7 +1128,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                     update {
                         it.copy(
                             connection = ConnectionState.FAILED,
-                            statusMessage = "Can't reach the channel — tap its name to retry"
+                            statusMessage = cantReach
                         )
                     }
                 }
@@ -1645,11 +1657,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        val matchIndex = media.direct.indexOfFirst { src ->
-            val h = src.quality.toIntOrNull() ?: Int.MAX_VALUE
-            h <= effectiveCap
-        }
-        return if (matchIndex >= 0) matchIndex else 0
+        return StartQuality.underCap(media.direct, effectiveCap)
     }
 
     /**
@@ -2779,6 +2787,11 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         // Personal auto-advance (onPlaybackEnded) lands here too, and that
         // can happen with the app in the background.
         loadWhileInBackground()
+        // The video that has just finished, picked again (or the same one
+        // twice in a row in the playlist): the player has it already, so
+        // nothing loads it again, and it stayed on its last frame.
+        val p = player
+        if (p != null && p.hasEnded && p.mediaId == frame.id && p.mediaType == frame.type) setPlayingOwn(true)
     }
 
     /**

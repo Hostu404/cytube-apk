@@ -61,6 +61,30 @@ class ChannelPageStyleTest {
         assertEquals(listOf(FlairPart.Picture("https://cytu.be/img/hat.png")), style.nameFlairs.forName("Ann")!!.after)
     }
 
+    @Test fun howeverAnAddressIsWritten() {
+        fun picture(written: String) =
+            page("body {background-image: $written}" to "https://example.com/css/site.css").pageBackground?.url
+        for (written in listOf("url(img/b.png)", "url( img/b.png )", "url('img/b.png')", "url( \"img/b.png\" )", "URL('./img/b.png')")) {
+            assertEquals(written, "https://example.com/css/img/b.png", picture(written))
+        }
+        // Quotes allow brackets in it.
+        assertEquals("https://example.com/css/b_(1).png", picture("url('b_(1).png')"))
+        assertNull(picture("url()"))
+        assertNull(picture("url(\"\")"))
+    }
+
+    // Addresses left open, by the hundred thousand: in a linked sheet, whose
+    // addresses are made absolute first, and in the channel's own CSS, where
+    // each value is read by itself. Going back over them from every place one
+    // could end took longer than anyone would wait.
+    @Test(timeout = 5_000)
+    fun addressesMadeToBeSlowStillReadFast() {
+        for (junk in listOf("url(".repeat(45_000), "url(" + " ".repeat(180_000) + "x", "url('".repeat(36_000))) {
+            page(".x {color: red} $junk" to "https://example.com/css/site.css")
+        }
+        page("body {background: url(${" ".repeat(980)}x}\n".repeat(180) to "https://cytu.be/r/test")
+    }
+
     @Test fun aBrokenSheetDoesntSwallowTheNext() {
         val style = page(
             ".x {color: red} /* never closed" to "https://example.com/a.css",

@@ -5,6 +5,9 @@
              (Android TV / D-pad devices), which otherwise draws system focus outline
              rectangles and artifacts over Compose layouts. -->
         <item name="android:defaultFocusHighlightEnabled">false</item>
+        <!-- What's on screen before the first page is, and behind pages as
+             one fades into the next (see values/colors.xml). -->
+        <item name="android:windowBackground">@color/window_background</item>
     </style>
 </resources>
 

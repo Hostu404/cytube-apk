@@ -171,6 +171,7 @@ class ChannelStyleTest {
         ChannelStyle.parse("[title=\"/x\"] + .channel-emote {transform: " + "scale".repeat(30_000) + "}")
         ChannelStyle.parse("[title=\"/x\"] + .channel-emote {transform: scale(" + "1".repeat(150_000) + "x)}")
         ChannelStyle.parse("[title=\"/x\"] + .channel-emote {animation: " + "a, ".repeat(40_000) + "}")
+        ChannelStyle.parse((".x {font: " + "1".repeat(980) + "}\n").repeat(180))
     }
 
     @Test fun emotesStayNearTheirPlaceInTheLine() {

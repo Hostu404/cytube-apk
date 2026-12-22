@@ -2,6 +2,7 @@ package com.cytube.mobile.net
 
 import java.net.URI
 import java.net.URLDecoder
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Turns a pasted link into the (type, id) pair CyTube's "queue" frame wants.
@@ -114,8 +115,34 @@ object MediaLink {
      */
     fun shouldFollowRedirects(parsed: Parsed): Boolean {
         if (parsed.type != "fi") return false
-        val path = runCatching { URI(parsed.id).rawPath }.getOrNull().orEmpty()
-        return !MEDIA_EXTENSION.containsMatchIn(path)
+        return !MEDIA_EXTENSION.containsMatchIn(addressOf(parsed.id)?.path.orEmpty())
+    }
+
+    /** What [parse] goes by in a link, each part as the link has it. */
+    private class Address(val scheme: String, val host: String?, val path: String, val query: String?)
+
+    /** A web address's path and query, as they're written in it. */
+    private val WEB_ADDRESS = Regex("^https?://[^/?#]+([^?#]*)(?:\\?([^#]*))?", RegexOption.IGNORE_CASE)
+
+    /**
+     * [url] taken apart, or null when it's no address. URI is strict: it
+     * refuses a link with a character in it that should have been escaped, as
+     * file names in links often have ("Show%20[1080p].mp4", "100%.mp4"), and
+     * finds no host in one with an accent in its name. A browser takes all of
+     * those, so the website does too, and so does OkHttp: what URI won't read
+     * is read its way, but for the path and query, which it escapes.
+     */
+    private fun addressOf(url: String): Address? {
+        val uri = runCatching { URI(url) }.getOrNull()
+        if (uri?.host == null) {
+            val web = url.toHttpUrlOrNull()
+            val written = WEB_ADDRESS.find(url)
+            if (web != null && written != null) {
+                return Address(web.scheme, web.host, written.groupValues[1], written.groups[2]?.value)
+            }
+        }
+        val scheme = uri?.scheme?.lowercase() ?: return null
+        return Address(scheme, uri.host, uri.rawPath.orEmpty(), uri.rawQuery)
     }
 
     fun parse(input: String): Result<Parsed> {
@@ -134,23 +161,22 @@ object MediaLink {
             return ok(type, id)
         }
 
-        val uri = runCatching { URI(url) }.getOrNull()
-            ?: return unknown()
-        val scheme = uri.scheme?.lowercase() ?: return unknown()
-        val path = uri.rawPath.orEmpty()
+        if (url.startsWith("rtmp:", ignoreCase = true)) return ok("rt", url)
 
-        if (scheme == "rtmp") return ok("rt", url)
+        val address = addressOf(url) ?: return unknown()
+        val scheme = address.scheme
+        val path = address.path
+
         if (path.endsWith(".m3u8")) return ok("hl", url)
         if (path.endsWith(".json")) return ok("cm", url)
 
         // www. and m. (mobile) variants are the same site.
-        val host = uri.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return unknown()
-        fun param(name: String): String? = uri.rawQuery?.split('&')
+        val host = address.host?.lowercase()?.removePrefix("www.")?.removePrefix("m.") ?: return unknown()
+        fun param(name: String): String? = address.query?.split('&')
             ?.map { it.split('=', limit = 2) }
             ?.firstOrNull { it[0] == name }
             ?.getOrNull(1)
-            // decode throws on a bad escape ("…?v=abc%"). URI() above already
-            // refuses those, so this is only a guard should that change.
+            // decode throws on a bad escape ("…?v=abc%").
             ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrNull() }
         fun firstSegment(after: String): String = path.removePrefix(after).substringBefore('/')
 
@@ -235,7 +261,7 @@ object MediaLink {
 
         PEERTUBE_PATH.find(path)?.let { m ->
             val shortOrLong = m.groupValues[1].ifEmpty { m.groupValues[2] }
-            return ok("pt", "${uri.host};$shortOrLong")
+            return ok("pt", "${address.host};$shortOrLong")
         }
 
         // Anything else over http(s) is offered as a raw file; the server

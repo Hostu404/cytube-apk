@@ -2,6 +2,8 @@ package com.cytube.mobile
 
 import android.app.Application
 import android.os.Build
+import androidx.compose.ui.text.AndroidComposeUiTextFlags
+import androidx.compose.ui.text.ExperimentalTextApi
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.ImageDecoderDecoder
@@ -25,8 +27,13 @@ import com.cytube.mobile.ui.isTvDevice
  */
 class CyTubeApp : Application(), ImageLoaderFactory {
 
+    @OptIn(ExperimentalTextApi::class)
     override fun onCreate() {
         super.onCreate()
+        // Compose 1.13 measures single-line text a new way, which by its own
+        // notes can move it by a few pixels. The way it always was here,
+        // before anything is drawn.
+        AndroidComposeUiTextFlags.isSingleLineLineHeightOptimizationEnabled = false
         // Starts listening for real bandwidth samples straight away, so the
         // first video's downloads count towards the next item's starting
         // quality (see ChannelViewModel.resolveInitialQualityIndex).

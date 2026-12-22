@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window's own colour, seen while the app starts. The phone's dark
+         mode and TV have a black one (values-night, values-television): this
+         light one flashed there before the first page came up. MainActivity
+         sets it again to go with the Appearance setting. -->
+    <color name="window_background">@color/window_light</color>
+    <!-- Android's own for a light theme, as it always was here. -->
+    <color name="window_light">#FFFAFAFA</color>
+</resources>

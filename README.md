@@ -176,7 +176,7 @@ Screenshots or logs are useful when available.
 
 The project is split into separate parts for the CyTube connection, playback, chat and the app's UI.
 
-Built with Kotlin 2.4, Jetpack Compose (BOM 2026.09) and Media3 1.11, on Android Gradle plugin 9.4 and Gradle 9.9, compiling against API 37. Every library and its version is listed in [`gradle/libs.versions.toml`](gradle/libs.versions.toml).
+Built with Kotlin 2.4, Jetpack Compose (BOM 2026.12) and Media3 1.11, on Android Gradle plugin 9.4 and Gradle 9.9, compiling against API 37.1. Every library and its version is listed in [`gradle/libs.versions.toml`](gradle/libs.versions.toml).
 
 ### Build from source
 
@@ -184,7 +184,7 @@ Built with Kotlin 2.4, Jetpack Compose (BOM 2026.09) and Media3 1.11, on Android
 git clone https://github.com/Hostu404/CyTube-APK.git
 ```
 
-Open the project in an Android Studio that supports Android Gradle plugin 9.4 and let Gradle sync, or build from the command line with `./gradlew assembleRelease` (`.\gradlew assembleRelease` on Windows). Building needs JDK 17 or newer and the Android SDK platform for API 37. The build itself runs on JDK 17: if that machine has only a newer one, Gradle downloads a JDK 17 the first time (into its own folder, `~/.gradle/jdks`).
+Open the project in an Android Studio that supports Android Gradle plugin 9.4 and let Gradle sync, or build from the command line with `./gradlew assembleRelease` (`.\gradlew assembleRelease` on Windows). Building needs JDK 17 or newer and the Android SDK platform for API 37.1. The build itself runs on JDK 17: if that machine has only a newer one, Gradle downloads a JDK 17 the first time (into its own folder, `~/.gradle/jdks`).
 
 Release builds are signed only if you add a `keystore.properties` file (see `keystore.properties.example`); without one, the project still builds unsigned.
 

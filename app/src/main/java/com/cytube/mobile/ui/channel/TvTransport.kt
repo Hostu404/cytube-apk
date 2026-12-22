@@ -26,7 +26,8 @@ internal class TvTransport {
     var status: PlaybackStatus? = null
         private set
     private var statusAtMs = 0L
-    /** Where the last seek went, and when: in charge for [SEEK_SETTLE_MS]. */
+    /** Where the last seek went, and when: in charge until the player's
+     *  first answer after [SEEK_SETTLE_MS] (see [onStatus]). */
     private var seekTarget: Double? = null
     private var seekAtMs = 0L
     /** When a control was last used, for how long the bar stays up. */
@@ -60,9 +61,13 @@ internal class TvTransport {
      *  seek, moved on by the time since while it's playing. */
     fun positionAt(nowMs: Long): Double? {
         val s = status ?: return null
+        // The seek for as long as there is one, not only until it's had time
+        // to happen: with that up and the player not asked again yet, this
+        // went by the answer from before the seeks, and after Right had been
+        // held a while the bar jumped seconds ahead for a moment (and a
+        // press just then went on from there).
         val target = seekTarget
-        val (from, fromMs) = if (target != null && nowMs - seekAtMs <= SEEK_SETTLE_MS) target to seekAtMs
-            else s.positionSeconds to statusAtMs
+        val (from, fromMs) = if (target != null) target to seekAtMs else s.positionSeconds to statusAtMs
         val moved = if (s.paused) 0.0 else (nowMs - fromMs).coerceAtLeast(0L) / 1000.0
         val at = from + moved
         return if (s.lengthSeconds > 0) at.coerceIn(0.0, s.lengthSeconds.toDouble()) else at

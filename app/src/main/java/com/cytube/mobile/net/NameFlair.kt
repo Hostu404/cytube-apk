@@ -396,7 +396,9 @@ private fun flairPictureUrl(raw: String): String? {
     return url.takeIf { it.startsWith("https://", ignoreCase = true) && it.length <= 2_000 }
 }
 
-private val URL_IN = Regex("""url\(\s*['"]?([^'")]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
+/** A url(…)'s address, read without ever going back over it (see CSS_URL in
+ *  ChannelStyle.kt). */
+private val URL_IN = Regex("""url\(\s*+['"]?+([^'")]++)['"]?+\s*+\)""", RegexOption.IGNORE_CASE)
 private val PX = Regex("""^(\d+(?:\.\d+)?)px$""")
 
 private fun pxValue(value: String): Float? = PX.matchEntire(value.trim().lowercase())?.groupValues?.get(1)?.toFloatOrNull()

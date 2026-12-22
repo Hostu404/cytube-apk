@@ -117,6 +117,17 @@ class MainActivity : ComponentActivity() {
                     ThemeMode.DARK -> true
                 }
 
+                // The window's own colour, which shows through for a moment
+                // while one page fades into the next: black behind black
+                // pages, or they flash grey (see values/colors.xml, which has
+                // it for the app's start).
+                val isTvApp = remember { isTvDevice(appContext) }
+                LaunchedEffect(isDark) {
+                    window.setBackgroundDrawableResource(
+                        if (isDark || isTvApp) android.R.color.black else R.color.window_light
+                    )
+                }
+
                 // The navigation bar is see-through everywhere, so each
                 // screen's own background runs to the bottom edge behind its
                 // buttons, which are dark or light to match the screen's
@@ -155,7 +166,17 @@ class MainActivity : ComponentActivity() {
                 // the whole app, above its pages, so he carries on from one
                 // to the next; on every page but the channel page.
                 val purpleGuy = remember { PurpleGuyState() }
-                val isTvApp = remember { isTvDevice(appContext) }
+
+                // One page at a time: the page being left can still be
+                // pressed while the next one fades in. A second Back in that
+                // time used to take home away as well, leaving an empty
+                // screen, and a second tap opened a channel twice over.
+                val open: (String) -> Unit = { page ->
+                    if (nav.currentDestination?.route == "home") nav.navigate(page)
+                }
+                val back: () -> Unit = {
+                    if (nav.currentDestination?.route != "home") nav.popBackStack()
+                }
 
                 Box(Modifier.fillMaxSize()) {
                 NavHost(navController = nav, startDestination = "home") {
@@ -171,9 +192,9 @@ class MainActivity : ComponentActivity() {
                         val isTv = remember { isTvDevice(context) }
                         val homeContent: @Composable () -> Unit = {
                             HomeScreen(
-                                onOpenChannel = { nav.navigate("channel/${canonicalChannelName(it)}") },
-                                onOpenLogin = { nav.navigate("login") },
-                                onOpenSettings = { nav.navigate("settings") },
+                                onOpenChannel = { open("channel/${canonicalChannelName(it)}") },
+                                onOpenLogin = { open("login") },
+                                onOpenSettings = { open("settings") },
                                 showPrince = settings.cot
                             )
                         }
@@ -189,7 +210,7 @@ class MainActivity : ComponentActivity() {
                     ) { entry ->
                         ChannelScreen(
                             channel = entry.arguments?.getString("name").orEmpty(),
-                            onBack = { nav.popBackStack() },
+                            onBack = back,
                             isInPictureInPicture = inPip,
                             onPlaybackHostChange = { host ->
                                 playbackHost = host
@@ -205,10 +226,10 @@ class MainActivity : ComponentActivity() {
                         val context = LocalContext.current
                         val isTv = remember { isTvDevice(context) }
                         if (isTv) {
-                            LoginScreen(onBack = { nav.popBackStack() })
+                            LoginScreen(onBack = back)
                         } else {
                             CyTubeSettingsTheme(darkTheme = isDark) {
-                                LoginScreen(onBack = { nav.popBackStack() })
+                                LoginScreen(onBack = back)
                             }
                         }
                     }
@@ -220,7 +241,8 @@ class MainActivity : ComponentActivity() {
                         // the option is hidden, so this is the system mode.)
                         CyTubeSettingsTheme(darkTheme = isDark) {
                             SettingsScreen(
-                                onBack = { nav.popBackStack() },
+                                onBack = back,
+                                saved = settings,
                                 onPurpleGuyOn = purpleGuy::switchedOn
                             )
                         }

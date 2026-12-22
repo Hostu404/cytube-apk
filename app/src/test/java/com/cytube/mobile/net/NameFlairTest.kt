@@ -53,6 +53,14 @@ class NameFlairTest {
         )
     }
 
+    @Test(timeout = 5_000)
+    fun aPictureMadeToBeSlowStillReadsFast() {
+        val css = (1..150).joinToString("\n") {
+            """.chat-msg-Bob$it .username::after {content: ""; width: 20px; height: 10px; background: url(${" ".repeat(980)}x}"""
+        }
+        assertNull(flair(css, "Bob1"))
+    }
+
     @Test fun nothingBadGetsIn() {
         for (url in listOf("javascript:alert(1)", "data:image/svg+xml;base64,PHN2Zz4=", "file:///sdcard/x.png", "ftp://x/y.png")) {
             assertNull(url, flair(""".chat-msg-Bob .username::before {content: url("$url")}""", "Bob"))

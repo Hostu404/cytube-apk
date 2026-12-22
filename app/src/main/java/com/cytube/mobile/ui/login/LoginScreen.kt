@@ -1,13 +1,21 @@
 package com.cytube.mobile.ui.login
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -29,7 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun LoginScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -100,10 +108,18 @@ fun LoginScreen(onBack: () -> Unit) {
         contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = { MaTopBar("Account", onBack) }
     ) { padding ->
+        CompositionLocalProvider(LocalBringIntoViewSpec provides LoginScroll) {
         Column(
+            // Scrolls, and stays clear of the keyboard. There's no room for
+            // all of it with the phone on its side, where "Log in" and the
+            // guest name were off the bottom with no way down to them, nor on
+            // a TV, where the guest name was squashed flat.
             Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(start = Ma.MarginStart, end = Ma.MarginEnd, top = 16.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -130,6 +146,23 @@ fun LoginScreen(onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Log out") }
             } else {
+                val canLogIn = !busy && username.isNotBlank() && password.isNotBlank()
+                fun logIn() {
+                    busy = true; error = null
+                    scope.launch {
+                        when (val r = repo.login(username.trim(), password, rememberMe)) {
+                            is AuthRepository.LoginOutcome.Success -> {
+                                session = r.session
+                                password = ""
+                            }
+                            is AuthRepository.LoginOutcome.Failure -> error = r.message
+                            is AuthRepository.LoginOutcome.WebFlowUnavailable ->
+                                error = "${r.reason}. You can still browse and chat as a guest."
+                        }
+                        busy = false
+                    }
+                }
+
                 Text("Log in to CyTube", style = MaterialTheme.typography.titleLarge)
 
                 MaTextField(
@@ -137,6 +170,12 @@ fun LoginScreen(onBack: () -> Unit) {
                     onValueChange = { username = it },
                     label = "Username",
                     enabled = !busy,
+                    // A name, not a word: the keyboard leaves it as typed.
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Next
+                    ),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 )
                 MaTextField(
@@ -145,7 +184,8 @@ fun LoginScreen(onBack: () -> Unit) {
                     label = "Password",
                     enabled = !busy,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { if (canLogIn) logIn() }),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 )
                 // The checkbox's touch area leaves 14dp around its box: pull
@@ -161,22 +201,8 @@ fun LoginScreen(onBack: () -> Unit) {
                 }
 
                 Button(
-                    enabled = !busy && username.isNotBlank() && password.isNotBlank(),
-                    onClick = {
-                        busy = true; error = null
-                        scope.launch {
-                            when (val r = repo.login(username.trim(), password, rememberMe)) {
-                                is AuthRepository.LoginOutcome.Success -> {
-                                    session = r.session
-                                    password = ""
-                                }
-                                is AuthRepository.LoginOutcome.Failure -> error = r.message
-                                is AuthRepository.LoginOutcome.WebFlowUnavailable ->
-                                    error = "${r.reason}. You can still browse and chat as a guest."
-                            }
-                            busy = false
-                        }
-                    },
+                    enabled = canLogIn,
+                    onClick = { logIn() },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -206,6 +232,26 @@ fun LoginScreen(onBack: () -> Unit) {
                 )
             }
         }
+        }
     }
+    }
+}
+
+/**
+ * How far the page scrolls for what has focus: until it's in view, with a
+ * fifth of the page to spare on either side where there's room, so the note
+ * under the guest name comes with it (nothing there for a TV's remote to stop
+ * at). Not Compose's own way on a TV, which is to put it 30% of the way down:
+ * a text box asks for that both for itself and for the cursor in it, only one
+ * can have it, and the page shakes by a pixel for as long as the box has focus.
+ */
+internal object LoginScroll : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+        val room = containerSize / 5
+        // A few pixels over, too: with one exact place to be, a page that
+        // moves by whole pixels can miss it, and never stops.
+        val fits = size + 2 * room + 2 <= containerSize
+        return if (fits) super.calculateScrollDistance(offset - room, size + 2 * room, containerSize)
+            else super.calculateScrollDistance(offset, size, containerSize)
     }
 }

@@ -46,6 +46,26 @@ class TvTransportTest {
         assertEquals(150.2, t.positionAt(5_000)!!, 0.001)
     }
 
+    // Once the seek has had time to happen, but before the player is asked
+    // again: still where the seek went, and not on by the time since the
+    // player's last answer from before it.
+    @Test fun theBarDoesNotJumpAfterAHeldKey() {
+        val t = transport(position = 100.0, atMs = 0)
+        var now = 0L
+        while (now < 6_000) {
+            now += 100
+            t.seekBy(TvTransport.SEEK_STEP_SECONDS, now)
+            t.onStatus(PlaybackStatus(100.0 + now / 1000.0, 7_200, paused = false), now)
+        }
+        val released = t.positionAt(now)!!
+        for (after in listOf(1_000L, TvTransport.SEEK_SETTLE_MS, TvTransport.SEEK_SETTLE_MS + 1, 2_400L)) {
+            assertEquals(released + after / 1000.0, t.positionAt(now + after)!!, 0.001)
+        }
+        // And the player's own time from its next answer on.
+        t.onStatus(PlaybackStatus(703.0, 7_200, paused = false), now + 2_500)
+        assertEquals(703.5, t.positionAt(now + 3_000)!!, 0.001)
+    }
+
     @Test fun seeksStayWithinTheVideo() {
         val start = transport(position = 4.0, paused = true)
         assertEquals(0.0, start.seekBy(-10.0, 10)!!, 0.001)

@@ -24,12 +24,14 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Close
@@ -487,7 +489,10 @@ fun ChatPanel(
     /** Coming up with a PM already started ([pmTarget] set) puts the cursor
      *  in the box, keyboard up, as starting one here does. False leaves the
      *  keyboard down that once (hybrid chat coming up over the video). */
-    focusPmOnOpen: Boolean = true
+    focusPmOnOpen: Boolean = true,
+    /** What's in the message box, from whoever shows the chat in more than
+     *  one place (see ChatBoxState). */
+    box: ChatBoxState = remember { ChatBoxState() }
 ) {
     val context = LocalContext.current
     val mentionRegex = remember(highlightName) { highlightName?.let(::buildMentionRegex) }
@@ -517,7 +522,7 @@ fun ChatPanel(
         if (pmTarget != null && onStartPm != null && pmFocusArmed) runCatching { inputFocus.requestFocus() }
         pmFocusArmed = true
     }
-    var draft by remember { mutableStateOf(TextFieldValue("")) }
+    var draft by box::draft
     var showEmotePicker by remember { mutableStateOf(false) }
     // The box's ↑ and ↓ (phone only), as Up and Down in the website's chat
     // line: back and forth through what you've sent to whoever the box is
@@ -527,7 +532,7 @@ fun ChatPanel(
     // [recalling] is which one's in it.
     val conversation = conversationOf(pmTarget)
     val sent = remember(sentChat, conversation, isTv) { if (isTv) emptyList() else sentChat.of(pmTarget) }
-    var recalled by remember { mutableStateOf<Recalled?>(null) }
+    var recalled by box::recalled
     val recalling = recalled
         ?.takeIf { it.conversation == conversation && it.text == draft.text && sent.getOrNull(it.index) == it.text }
         ?.index
@@ -1807,7 +1812,24 @@ private fun EmotePicker(
 
 /** A message of yours brought back into the chat box (see ChatPanel): from
  *  which conversation, which of them, and what it said. */
-private class Recalled(val conversation: String, val index: Int, val text: String)
+internal class Recalled(val conversation: String, val index: Int, val text: String)
+
+/**
+ * What's in the message box, for every chat of a channel's to share: under
+ * the video, over it (hybrid chat), and TV's own view. Each is a ChatPanel of
+ * its own, gone when another takes its place, and a half-typed message went
+ * with it: tilting the phone into fullscreen was enough.
+ *
+ * For this visit only, and not saved with the screen for when Android has
+ * closed the app meanwhile: who a private message was going to isn't kept
+ * then (ChannelUiState.pmTarget), so half of one would come back in the box
+ * for everyone.
+ */
+@Stable
+class ChatBoxState {
+    internal var draft by mutableStateOf(TextFieldValue(""))
+    internal var recalled by mutableStateOf<Recalled?>(null)
+}
 
 /** One emote in the emote sheet: its picture and name. A tap puts it in the
  *  box (never sends it). */
@@ -2616,7 +2638,9 @@ fun PollPanel(
     }
     val votingOpen = !poll.closed && canVote
 
-    Column(modifier.fillMaxSize().padding(16.dp)) {
+    // Scrolls: a poll can have more options than there's room for, and the
+    // last ones were off the bottom, where they couldn't be voted for.
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             PollRichText(poll.title, MaterialTheme.typography.titleMedium, Modifier.weight(1f), emotes, showEmotes)
             if (canControl && !poll.closed) {

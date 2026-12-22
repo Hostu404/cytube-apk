@@ -122,8 +122,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -298,6 +300,8 @@ fun ChannelScreen(
     // channel opens with the lights up.
     var lightsDown by rememberSaveable { mutableStateOf(false) }
     var passwordDraft by remember { mutableStateOf("") }
+    // The chat's message box, the one for every layout below that has one.
+    val chatBox = remember { ChatBoxState() }
 
     LaunchedEffect(channel) { vm.start(channel) }
 
@@ -695,6 +699,20 @@ fun ChannelScreen(
         }
         val overlayOpen = tvShowingChat || tvShowingPlaylist
 
+        // What the notice along the bottom says (see DisconnectedNotice,
+        // below), or null for none: kicked, or the channel can't be reached
+        // and nothing's trying any more, which used to be a black screen
+        // with no word of it. That one not over a video of the user's own
+        // (sync off), which plays on without the channel.
+        val notice = state.kicked ?: if (
+            state.connection == ConnectionState.FAILED && (state.syncEnabled || state.media == null)
+        ) state.statusMessage ?: "Could not connect" else null
+        // Its buttons go with it, and the remote's focus with them: back on
+        // the video, as above.
+        LaunchedEffect(notice == null) {
+            if (notice == null && !overlayOpen && !tvHybridInRow) runCatching { videoFocusRequester.requestFocus() }
+        }
+
         // With sync off the video is the user's own to play, pause and seek
         // (TvTransport): OK, Left and Right, and a remote's media keys, with
         // a bar along the bottom showing where it is. Synced, the channel
@@ -789,7 +807,8 @@ fun ChannelScreen(
                                 }
                                 true
                             }
-                            ownControls -> onTransportKey(event)
+                            // Not under the notice: OK goes to its buttons.
+                            ownControls && notice == null -> onTransportKey(event)
                             else -> false
                         }
                     }
@@ -844,9 +863,9 @@ fun ChannelScreen(
                 // an overlay is the only way a disconnect ever becomes visible
                 // here at all. Without it a dropped connection on TV was just a
                 // frozen black screen with no explanation and no way to retry.
-                state.kicked?.let { reason ->
+                if (notice != null) {
                     Box(Modifier.align(Alignment.BottomCenter).padding(32.dp)) {
-                        DisconnectedNotice(reason = reason, onRetry = vm::retry, onBack = onBack)
+                        DisconnectedNotice(reason = notice, onRetry = vm::retry, onBack = onBack)
                     }
                 }
             }
@@ -911,6 +930,7 @@ fun ChannelScreen(
                             fadeOldMessages = state.hybridChatDims,
                             overVideoTextScale = state.hybridChatTextSize,
                             focusPmOnOpen = false,
+                            box = chatBox,
                             // Clear of a TV's edges, which some sets crop. From
                             // the box (or its send button), ↑ goes back to the
                             // video, and ↓ nowhere: both presses taken whole,
@@ -948,7 +968,7 @@ fun ChannelScreen(
 
             // Over hybrid chat, so its time and progress are never under the
             // messages. Never focused: the keys are the video's.
-            if (ownControls && !overlayOpen && state.kicked == null) {
+            if (ownControls && !overlayOpen && notice == null) {
                 val now = transportTick
                 val status = transport.status
                 if (status != null && transport.visibleAt(now)) {
@@ -982,6 +1002,7 @@ fun ChannelScreen(
                         chatOverlayOn = chatOverlayOn,
                         onToggleChatOverlay = { chatOverlayOn = !chatOverlayOn },
                         onSelectSubtitle = vm::selectSubtitle,
+                        chatBox = chatBox,
                         onExit = { tvShowingChat = false },
                         modifier = Modifier.fillMaxSize(),
                         chatCoolingDown = state.chatCoolingDown
@@ -1091,6 +1112,7 @@ fun ChannelScreen(
                             onTapOutside = { controlsVisible = !controlsVisible },
                             showBox = controlsVisible,
                             focusPmOnOpen = focusPm,
+                            box = chatBox,
                             modifier = chatModifier
                         )
                     }
@@ -1105,6 +1127,37 @@ fun ChannelScreen(
             hybridChatOnRight = state.hybridChatRight,
             localName = state.localUser
         )
+        // What needs an answer comes up over fullscreen too, as it does on
+        // the page underneath (and on TV): it was only seen on leaving
+        // fullscreen, with nothing to say why the video had stopped. Not in
+        // PiP, which has no room for it, and lands here when it's expanded.
+        if (!isInPictureInPicture) {
+            // Out of fullscreen first, or home stays locked sideways.
+            val leave = { fullscreen = false; onBack() }
+            CyTubeChannelTheme {
+                state.kicked?.let { reason ->
+                    Box(
+                        Modifier.fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        DisconnectedNotice(reason = reason, onRetry = vm::retry, onBack = leave)
+                    }
+                }
+                PlaybackDialogs(
+                    compatOffer = state.compatOffer,
+                    needsPassword = state.needsPassword,
+                    passwordWasWrong = state.passwordWasWrong,
+                    playbackOffer = state.playbackOffer,
+                    vm = vm,
+                    passwordDraft = passwordDraft,
+                    onPasswordDraftChange = { passwordDraft = it },
+                    onBack = leave,
+                    // The page isn't a fullscreen one.
+                    onWebView = { fullscreen = false }
+                )
+            }
+        }
         return
     }
 
@@ -1239,8 +1292,9 @@ fun ChannelScreen(
                     // In Compatibility View it loads the page again instead.
                     Column(
                         Modifier
-                            .clickable { if (webMode) webReloads++ else vm.refresh() }
-                            .semantics { contentDescription = "Refresh channel" }
+                            // The label is what a tap does: a screen reader
+                            // still reads the name and the line under it.
+                            .clickable(onClickLabel = "Refresh channel") { if (webMode) webReloads++ else vm.refresh() }
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(channel, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1539,6 +1593,7 @@ fun ChannelScreen(
                 sentChat = if (state.messageRecall) state.sentChat else SentChat.EMPTY,
                 recentEmotes = state.recentEmotes,
                 coolingDown = state.chatCoolingDown,
+                box = chatBox,
                 modifier = Modifier.weight(1f)
             )
             }
@@ -1765,7 +1820,9 @@ private fun PlaybackDialogs(
     vm: ChannelViewModel,
     passwordDraft: String,
     onPasswordDraftChange: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    /** One of the offers was taken up. */
+    onWebView: () -> Unit = {}
 ) {
     // Only shown when there's no single-video fallback to try instead —
     // ChannelViewModel.reportPlaybackFailure switches straight to EMBED with
@@ -1779,7 +1836,7 @@ private fun PlaybackDialogs(
             title = { Text("Playback isn't working natively") },
             text = { Text("Try WebView?\n\n$reason") },
             confirmButton = {
-                TextButton(onClick = vm::acceptWebPlayback) { Text("Try WebView") }
+                TextButton(onClick = { vm.acceptWebPlayback(); onWebView() }) { Text("Try WebView") }
             },
             dismissButton = {
                 TextButton(onClick = vm::declinePlaybackOffer) { Text("Cancel") }
@@ -1793,7 +1850,7 @@ private fun PlaybackDialogs(
             title = { Text("Can't play natively") },
             text = { Text("$reason. Try WebView?") },
             confirmButton = {
-                TextButton(onClick = vm::acceptCompatOffer) { Text("Try WebView") }
+                TextButton(onClick = { vm.acceptCompatOffer(); onWebView() }) { Text("Try WebView") }
             },
             dismissButton = {
                 TextButton(onClick = vm::declineCompatOffer) { Text("Not now") }
@@ -1802,6 +1859,10 @@ private fun PlaybackDialogs(
     }
 
     if (needsPassword) {
+        fun join() {
+            vm.submitPassword(passwordDraft)
+            onPasswordDraftChange("")
+        }
         AlertDialog(
             onDismissRequest = onBack,
             title = { Text("Channel password") },
@@ -1819,14 +1880,20 @@ private fun PlaybackDialogs(
                         value = passwordDraft,
                         onValueChange = onPasswordDraftChange,
                         singleLine = true,
-                        label = { Text("Password") }
+                        label = { Text("Password") },
+                        // Shown as it's typed, but not for the keyboard to
+                        // correct, or to learn.
+                        keyboardOptions = KeyboardOptions(
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Go
+                        ),
+                        keyboardActions = KeyboardActions(onGo = { join() })
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = { vm.submitPassword(passwordDraft); onPasswordDraftChange("") }) {
-                    Text("Join")
-                }
+                TextButton(onClick = { join() }) { Text("Join") }
             },
             dismissButton = { TextButton(onClick = onBack) { Text("Leave") } }
         )
@@ -2613,11 +2680,16 @@ private fun ChatModeMark(triangle: Boolean, filled: Boolean, modifier: Modifier 
 
 @Composable
 private fun ModeOption(title: String, body: String, selected: Boolean, onClick: () -> Unit) {
+    // The whole row is the one choice, words and all, as the switches above
+    // it are; the dot keeps the room it has when it takes the tap itself.
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        Modifier
+            .fillMaxWidth()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.Top
     ) {
-        RadioButton(selected = selected, onClick = onClick)
+        RadioButton(selected = selected, onClick = null, modifier = Modifier.minimumInteractiveComponentSize())
         Column(Modifier.padding(start = 8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(
@@ -2681,6 +2753,7 @@ private fun TvChatView(
     chatOverlayOn: Boolean,
     onToggleChatOverlay: () -> Unit,
     onSelectSubtitle: (Int?, String) -> Unit,
+    chatBox: ChatBoxState,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
     /** See ChannelUiState.chatCoolingDown. */
@@ -2887,7 +2960,8 @@ private fun TvChatView(
             // is its own separate focus surface this screen isn't built to
             // host — see ChatPanel's doc comment on the parameter.
             showEmotePickerButton = false,
-            coolingDown = chatCoolingDown
+            coolingDown = chatCoolingDown,
+            box = chatBox
             // Spoiler reveal is handled inside ChatRow itself, keyed off
             // messagesFocusable (false here) — see its own comment. No
             // separate flag needed at this level.

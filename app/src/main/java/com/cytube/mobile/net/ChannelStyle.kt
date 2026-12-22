@@ -1682,9 +1682,9 @@ private fun absoluteUrls(css: String, base: String?): String {
     if (base == null || "url(" !in css.lowercase()) return css
     val root = runCatching { java.net.URI(base) }.getOrNull() ?: return css
     return CSS_URL.replace(css) { m ->
-        val raw = m.groupValues[2].trim()
+        val raw = urlIn(m)
         val relative = raw.isNotEmpty() && !raw.startsWith("#") && !raw.startsWith("//") &&
-            !Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(raw)
+            !URL_SCHEME.containsMatchIn(raw)
         if (!relative) m.value
         else runCatching { "url(\"" + root.resolve(raw).toString() + "\")" }.getOrDefault(m.value)
     }
@@ -1853,7 +1853,10 @@ private fun genericFamily(list: String): String? {
     return null
 }
 
-private val FONT_SIZE_IN_SHORTHAND = Regex("\\d*\\.?\\d+(?:px|pt|em|rem|%)(?:\\s*/\\s*\\S+)?|\\b(?:xx-small|x-small|small|medium|large|x-large|xx-large|smaller|larger)\\b")
+/** The size in a font shorthand, for where it ends: the family comes after
+ *  it. So the number's last digit is enough of it, and a long run of digits
+ *  isn't gone over again from each one. */
+private val FONT_SIZE_IN_SHORTHAND = Regex("\\d(?:px|pt|em|rem|%)(?:\\s*/\\s*\\S+)?|\\b(?:xx-small|x-small|small|medium|large|x-large|xx-large|smaller|larger)\\b")
 private val MONOSPACE_FONTS = setOf("courier", "courier new", "consolas", "monaco", "lucida console", "menlo", "source code pro", "ubuntu mono", "dejavu sans mono", "fira code", "fira mono")
 private val SERIF_FONTS = setOf("times", "times new roman", "georgia", "garamond", "palatino", "palatino linotype", "book antiqua", "cambria")
 private val CURSIVE_FONTS = setOf("comic sans ms", "comic sans", "brush script mt", "lucida handwriting", "segoe script")
@@ -2167,7 +2170,20 @@ private fun fillsBox(size: String) = size.contains("cover") || size.contains("co
 
 private val CSS_FUNCTION = Regex("[a-zA-Z-]+\\([^)]*\\)")
 
-private val CSS_URL = Regex("""url\(\s*(['"]?)(.*?)\1\s*\)""", RegexOption.IGNORE_CASE)
+/**
+ * A url(…), its address in quotes or not (see [urlIn]). It never goes back
+ * over what it has read (the *+), so any stylesheet, however odd, is read in
+ * one go. It used to look for the closing quote and bracket from every place
+ * they could be: 900 spaces after one "url(" took most of a second on a fast
+ * computer, and a channel's CSS made of those on purpose kept it busy for 20.
+ */
+private val CSS_URL = Regex(
+    """url\(\s*+(?:"([^"\n\r]*+)"|'([^'\n\r]*+)'|([^()\n\r]*+))\s*+\)""",
+    RegexOption.IGNORE_CASE
+)
+
+/** The address in one of [CSS_URL]'s matches. */
+private fun urlIn(m: MatchResult): String = m.groupValues.let { it[1] + it[2] + it[3] }.trim()
 private const val MAX_URL_CHARS = 2_000
 
 /**
@@ -2180,7 +2196,7 @@ internal fun backgroundUrl(decls: Map<String, String>, current: String?, base: S
     var url = current
     for ((prop, value) in decls) {
         if (prop == "background" || prop == "background-image") {
-            url = pictureLayer(value)?.let { CSS_URL.find(it)?.groupValues?.get(2) }?.let { webAddress(it, base) }
+            url = pictureLayer(value)?.let { CSS_URL.find(it) }?.let { webAddress(urlIn(it), base) }
         }
     }
     return url
