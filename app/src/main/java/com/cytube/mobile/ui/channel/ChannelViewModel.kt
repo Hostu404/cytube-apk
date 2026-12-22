@@ -403,6 +403,15 @@ data class ChannelUiState(
      *  View, or reconnecting), so no tool is offered that would do nothing. */
     val liveMod: ModPowers get() = if (connection == ConnectionState.CONNECTED) mod else ModPowers.NONE
 
+    /** The vote to skip, for its button (the phone's and TV's); null when
+     *  there's none to offer. Not on a personal pick: the vote is on the
+     *  channel's item. Nor in Compatibility View, which drops this connection
+     *  (the page has its own), or while disconnected, when it goes nowhere. */
+    val voteskip: Voteskip?
+        get() = if (canVoteskip && !personalPickActive && channelCurrentMedia != null &&
+            connection == ConnectionState.CONNECTED && player != MediaTypes.Player.WEB
+        ) Voteskip(votedSkip, voteskipTally?.toString()) else null
+
     val isLeader: Boolean get() = leader != null && leader == localUser
 }
 
@@ -411,6 +420,10 @@ data class ChannelUiState(
 data class VoteskipTally(val count: Int, val need: Int) {
     override fun toString(): String = "$count/${maxOf(1, need)}"
 }
+
+/** The vote to skip as its button shows it: whether we've voted, and the
+ *  tally ("2/5") where the server shows us one. */
+data class Voteskip(val voted: Boolean, val tally: String?)
 
 class ChannelViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -495,8 +508,11 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
     private var ownCss: String = ""
     private val linkedCss = HashMap<String, String>()
     /** All of them read as one, as the page has them (see readPageStyle):
-     *  what everything drawn in chat comes from. */
+     *  what everything drawn in chat comes from. On TV, the channel's own CSS
+     *  alone, but for [textLooks]. */
     private var pageStyle: ChannelStyle = ChannelStyle.EMPTY
+    /** How all of them draw chat text, by class; on TV only its colours. */
+    private var textLooks: Map<String, TextLook> = emptyMap()
     private var pageStyleJob: Job? = null
     /** Which of [linkedStyles] have been fetched since the latest join. */
     private val linkedFresh = HashSet<String>()
@@ -570,7 +586,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
      * How the channel draws chat text (see TextLook), from all its
      * stylesheets: its own first (a rule there wins on its page), then the
      * linked ones. Kept with its emote effects, so everything that draws chat
-     * gets them. Not on TV.
+     * gets them. On TV just the colours (see TextLook.colorsOnly).
      *
      * New styles mean every message drawn again; done on the screen, all at
      * once, that's a stutter just after joining, when a linked stylesheet
@@ -579,11 +595,9 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
      * Nothing happens when the styles are the same as before.
      */
     private fun refreshTextStyles() {
-        val styled = !isTv
         // Everything from all its stylesheets read as one (see readPageStyle):
         // its modifiers, text looks, limits and the rest.
-        val page = pageStyle.effects
-        val effects = page.withTextLooks(if (styled) page.textLooks else emptyMap(), styled)
+        val effects = pageStyle.effects.withTextLooks(textLooks, styled = true, colorsOnly = isTv)
             // A limit on emotes its script sets (window.EMOTESPERLINE).
             .withEmotesPerMessage(ChannelScript.emotesPerMessage(channelScript))
         fun sameAs(now: EmoteEffects) = now.modifiers == effects.modifiers && now.baseEmotePx == effects.baseEmotePx &&
@@ -618,15 +632,15 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Fetches and reads any linked stylesheet not read since the latest
-     *  join (not on TV, which shows nothing that's in them; on a phone
-     *  whatever Settings say, as chat text is drawn with them), then works
+     *  join (whatever Settings say, as chat text is drawn with them; on TV
+     *  its colours, and nothing else that's in them), then works
      *  the backdrop and chat text styles out again. Until a stylesheet's
      *  fetched again, the copy read before stays in use, so nothing blinks. */
     private fun readLinkedStyles() {
         val missing = linkedAddresses().filter { it !in linkedFresh }
         // Started before working the backdrop out, so that sees there's more
         // to come and the remembered picture stays meanwhile.
-        if (!isTv && missing.isNotEmpty() && linkedStylesJob?.isActive != true) {
+        if (missing.isNotEmpty() && linkedStylesJob?.isActive != true) {
             linkedStylesJob = viewModelScope.launch {
                 for (url in missing) {
                     val css = fetchStylesheet(url)
@@ -663,13 +677,24 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         pageStyleJob = viewModelScope.launch {
             val page = pageAddress()
             // In the order the page has them (see ChannelStyle.pageOrder);
-            // those not read (yet, or on TV) left out.
+            // those not read yet left out.
             val order = ChannelStyle.pageOrder(
                 webAddress(externalCssUrl), ownStyle.imports, scriptStylesheets
             ) { url -> linkedStyles[url]?.imports.orEmpty() }
             val own = ownCss
             val sheets = order.mapNotNull { url -> if (url == null) own to page else linkedCss[url]?.let { it to url } }
-            pageStyle = withContext(Dispatchers.Default) { ChannelStyle.parsePage(sheets, page) }
+            val (style, looks) = withContext(Dispatchers.Default) {
+                val whole = ChannelStyle.parsePage(sheets, page)
+                val looks = whole.effects.textLooks
+                when {
+                    !isTv -> whole to looks
+                    sheets.size == 1 -> whole to looks.colorsOnly()
+                    // The ones it links are there for these colours alone.
+                    else -> ChannelStyle.parsePage(listOf(own to page), page) to looks.colorsOnly()
+                }
+            }
+            pageStyle = style
+            textLooks = looks
             refreshTextStyles()
             refreshNameLooks()
         }
@@ -2114,7 +2139,8 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                     Log.i(TAG, "background: loading next item type=${media.type} id=${media.id} (${stream.variant})")
                     handle.loadUrl(
                         plannedStart(media.copy(currentTime = backgroundStartTime(media)), stream.url),
-                        stream.url, stream.mimeType, stream.headers, stream.variant, stream.textTracks
+                        stream.url, stream.mimeType, stream.headers, stream.variant, stream.textTracks,
+                        stream.ownSubtitlesCarryOver
                     )
                     playerAttachedAtMs = SystemClock.elapsedRealtime()
                     attachedMediaId = media.id
@@ -2159,6 +2185,9 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         val start = sync.planStart(media.id, streamUrl, room, media.seconds, isServerPaused)
         return media.copy(currentTime = start)
     }
+
+    /** Where the channel's video is now, for TV's ↑ in sync (TvNowPlaying). */
+    fun roomTime(): Double = roomTimeNow(_state.value.channelCurrentMedia?.seconds ?: 0) ?: 0.0
 
     /** Where the channel's item is now: the last server time plus however
      *  long it's been playing since. Null before any time has arrived. */

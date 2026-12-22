@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -347,14 +348,14 @@ internal fun HybridChatTheme(content: @Composable () -> Unit) {
  * Fade old messages: [msg]'s brightness over the video. Bright while it's
  * under HYBRID_FADE_AFTER_MS old by [clock] (moved on by ChatPanel as each
  * one's time comes up), or while the chat's [awake] (being scrolled, and for
- * a while after); else faded back. It fades slowly, and comes back quickly.
- * One already old when chat comes up starts faded: it doesn't fade as chat
- * opens.
+ * a while after); else faded back, to [faded]. It fades slowly, and comes
+ * back quickly. One already old when chat comes up starts faded: it doesn't
+ * fade as chat opens.
  */
 @Composable
-internal fun rememberAgeAlpha(msg: ChatMessage, clock: LongState, awake: Boolean): State<Float> {
+internal fun rememberAgeAlpha(msg: ChatMessage, clock: LongState, awake: Boolean, faded: Float): State<Float> {
     val old by remember(msg.seq, msg.receivedAt) { derivedStateOf { isOld(msg, clock.longValue) } }
-    val target = if (old && !awake) FADED_ALPHA else 1f
+    val target = if (old && !awake) faded else 1f
     return animateFloatAsState(
         targetValue = target,
         animationSpec = tween(if (target == 1f) UNFADE_MS else FADE_MS),
@@ -478,6 +479,20 @@ internal fun TextFieldValue.typedIn(text: String): TextFieldValue {
     return TextFieldValue(this.text.substring(0, start) + text + this.text.substring(end), TextRange(start + text.length))
 }
 
+/** TV's hybrid chat, which isn't scrolled: how much of the list's top to leave
+ *  undrawn, in pixels, so that no message shows half cut there; 0 with none
+ *  cut. A row (by its index) starts with the gap over it ([gapAbove]), and
+ *  with only that cut its message is still whole. One that reaches below the
+ *  middle shows, cut or not (it's very long, and maybe the only one there). */
+internal fun LazyListLayoutInfo.cutAtTop(gapAbove: (Int) -> Int): Int {
+    var end = 0
+    for (row in visibleItemsInfo) {
+        if (row.offset + gapAbove(row.index) >= viewportStartOffset) break
+        end = row.offset + row.size - viewportStartOffset
+    }
+    return if (end in 1..(viewportEndOffset - viewportStartOffset) / 2) end else 0
+}
+
 /** On TV, what the remote's ↓ does on the video. */
 internal enum class TvDown { SHOW_CHAT, MESSAGE_BOX, FULL_CHAT, PLAYLIST }
 
@@ -493,15 +508,19 @@ internal fun tvDown(synced: Boolean, hybridOn: Boolean, hybridHidden: Boolean): 
 }
 
 /** On TV, what the remote's Back does. */
-internal enum class TvBack { CLOSE_FULL_CHAT, CLOSE_PLAYLIST, LEAVE_BOX, HIDE_CHAT, LEAVE_CHANNEL }
+internal enum class TvBack { CLOSE_FULL_CHAT, CLOSE_PLAYLIST, LEAVE_BOX, CLOSE_PLAYING, HIDE_CHAT, LEAVE_CHANNEL }
 
 /** Back on TV, one step at a time: out of the full chat screen or the
  *  playlist; out of hybrid chat's message box ([inBox]) to the video;
- *  hybrid chat showing, put away; and only then out of the channel. */
-internal fun tvBack(fullChat: Boolean, playlist: Boolean, inBox: Boolean, hybridShowing: Boolean): TvBack = when {
+ *  what's playing ([playingUp]: see TvNowPlaying), put away; hybrid chat
+ *  showing, put away; and only then out of the channel. */
+internal fun tvBack(
+    fullChat: Boolean, playlist: Boolean, inBox: Boolean, hybridShowing: Boolean, playingUp: Boolean = false
+): TvBack = when {
     fullChat -> TvBack.CLOSE_FULL_CHAT
     playlist -> TvBack.CLOSE_PLAYLIST
     inBox -> TvBack.LEAVE_BOX
+    playingUp -> TvBack.CLOSE_PLAYING
     hybridShowing -> TvBack.HIDE_CHAT
     else -> TvBack.LEAVE_CHANNEL
 }
@@ -527,9 +546,11 @@ internal const val HYBRID_AWAKE_MS = 10_000L
  *  Plus. */
 internal const val JOIN_CHAT_MS = 3_000L
 private const val JUST_POSTED_MS = 5_000L
-/** How faded back an old message is, and how quickly it fades (slowly) and
- *  comes back (quickly). */
-private const val FADED_ALPHA = 0.35f
+/** How faded back an old message is, on a phone and on TV (where chat can't
+ *  be scrolled back up, and is read from across the room), and how quickly it
+ *  fades (slowly) and comes back (quickly). */
+internal const val FADED_ALPHA = 0.35f
+internal const val TV_FADED_ALPHA = 0.6f
 private const val FADE_MS = 1_000
 private const val UNFADE_MS = 300
 

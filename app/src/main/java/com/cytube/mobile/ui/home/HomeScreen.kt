@@ -64,7 +64,6 @@ import com.cytube.mobile.ui.theme.maFaint
 import com.cytube.mobile.ui.theme.maIsLight
 import androidx.compose.foundation.background
 import com.cytube.mobile.ui.theme.maPageColor
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,12 +86,15 @@ fun HomeScreen(
     // At Christmas, one time in four as this page opens, a frog in a Santa suit
     // walks across the search bar (see SantaWalk).
     val santa = rememberSantaVisit()
-    // Update and news alerts (see UpdateAlerts): phone only, looked for at most
-    // twice a day as this page opens, with nothing running in the background.
+    // Update and news alerts (see UpdateAlerts), looked for at most twice a day
+    // as this page opens, with nothing running in the background. TV shows a
+    // new version only, and only as words by this one's name: nothing for the
+    // remote to stop on, and nothing coming into the list under it.
     val updateAlerts = remember { UpdateAlerts(context.applicationContext) }
-    val alerts by remember(isTv) { if (isTv) flowOf(emptyList()) else updateAlerts.shown }
-        .collectAsStateWithLifecycle(emptyList())
-    if (!isTv) LaunchedEffect(Unit) { updateAlerts.refreshInBackground() }
+    val found by remember { updateAlerts.shown }.collectAsStateWithLifecycle(emptyList())
+    val alerts = if (isTv) emptyList() else found
+    val tvNewVersion = if (isTv) found.firstOrNull { it.update } else null
+    LaunchedEffect(Unit) { updateAlerts.refreshInBackground() }
     val scope = rememberCoroutineScope()
 
     // Runs each time Home enters composition -- which, under
@@ -154,6 +156,15 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = maFaint(),
                                 modifier = Modifier.alignByBaseline()
+                            )
+                        }
+                        if (tvNewVersion != null) {
+                            Text(
+                                listOfNotNull(tvNewVersion.text, tvNewVersion.link?.removePrefix("https://")).joinToString("  ·  "),
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 24.dp).alignByBaseline()
                             )
                         }
                     }

@@ -36,6 +36,18 @@ class UpdateAlertsTest {
         assertNull(AppAlerts.updateFrom(JSONObject().put("name", "v2"), installed, nightly = false))
     }
 
+    // What was found is kept until the next look, up to 12 hours: after
+    // updating, it's about the version that's here now.
+    @Test fun oneThatIsHereAlreadyIsNoNews() {
+        val alert = AppAlerts.updateFrom(release("v1.9.0", "2026-11-06T10:00:00Z"), installed, nightly = false)!!
+        assertFalse(AppAlerts.isInstalled(alert, installed))
+        assertTrue(AppAlerts.isInstalled(alert, Instant.parse("2026-11-06T11:00:00Z").toEpochMilli()))
+        assertTrue(AppAlerts.isInstalled(AppAlerts.decode(AppAlerts.encode(listOf(alert))).single(), Long.MAX_VALUE))
+        // News isn't about a version, nor is an id that can't be read.
+        assertFalse(AppAlerts.isInstalled(AppAlert("news:maint", "Maintenance", null), Long.MAX_VALUE))
+        assertFalse(AppAlerts.isInstalled(AppAlert("update:soon", "New version", null, update = true), Long.MAX_VALUE))
+    }
+
     private val today = LocalDate.of(2026, 11, 6)
 
     @Test fun newsForThisVersionUpToItsLastDay() {

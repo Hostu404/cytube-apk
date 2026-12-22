@@ -623,7 +623,8 @@ fun ChannelScreen(
         // the video, as the phone's is in fullscreen, with nothing in it to
         // stop on while watching. ↓ brings its message box up with the remote
         // on it (OK to type; sent, or left alone, and it's gone again), ← goes
-        // to the box's CC button when the video has subtitles, and ↑ or Back
+        // to the box's CC button when the video has subtitles, and on to the
+        // vote to skip when the channel takes one, and ↑ or Back
         // go back to the video; it's the chat, so ↓ goes nowhere else (not to
         // the chat screen, nor the playlist). Back on the video puts
         // it away for this visit, leaving a quiet "↓ Show chat" in its corner
@@ -635,12 +636,16 @@ fun ChannelScreen(
         var tvHybridHidden by remember { mutableStateOf(false) }
         var tvHybridHiddenAfterSeq by remember { mutableLongStateOf(Long.MIN_VALUE) }
         // The remote's in its message box (or the box's send button, or its
-        // CC button, or the CC button's menu: the box's row).
+        // CC or vote button, or the CC button's menu: the box's row).
         var tvHybridInBox by remember { mutableStateOf(false) }
         val tvHybridBox = remember { FocusRequester() }
         // The box's CC button, at its start (← from the box), when the video
-        // has subtitles, as on the full chat screen: the box stays up while
-        // the remote's on it or in its menu.
+        // has subtitles, as on the full chat screen, and left of that the vote
+        // to skip, when there's one to cast: the box stays up while the
+        // remote's on either or in CC's menu.
+        val voteskip = state.voteskip
+        val tvHybridVote = remember { FocusRequester() }
+        var tvHybridVoteFocused by remember { mutableStateOf(false) }
         val tvHybridCc = remember { FocusRequester() }
         val tvHybridCcAvailable = state.subtitles.available && state.player != MediaTypes.Player.WEB
         var tvHybridCcFocused by remember { mutableStateOf(false) }
@@ -652,13 +657,33 @@ fun ChannelScreen(
                 tvHybridCcMenu = false
             }
         }
+        LaunchedEffect(voteskip == null) { if (voteskip == null) tvHybridVoteFocused = false }
+        // Left alone on CC or the vote, back to the video, as the box itself
+        // goes when it's left alone: it would stay over the subtitles CC just
+        // turned on. Not from CC's menu, nor with something typed and not
+        // sent; each use starts the wait again.
+        LaunchedEffect(tvHybridCcFocused, tvHybridVoteFocused, tvHybridCcMenu, state.subtitles, state.votedSkip) {
+            if (!tvHybridCcFocused && !tvHybridVoteFocused || tvHybridCcMenu) return@LaunchedEffect
+            delay(HYBRID_BOX_IDLE_MS.milliseconds)
+            if (chatBox.draft.text.isEmpty()) runCatching { videoFocusRequester.requestFocus() }
+        }
         val tvHybridInRow = tvHybridInBox || tvHybridCcMenu
+        // What's playing, up for a few seconds since ↑ was last pressed (each
+        // press counted, so that one more starts the wait again); 0, it isn't
+        // (see TvNowPlaying, and tvPlayingFits, below).
+        var tvPlayingUp by remember { mutableIntStateOf(0) }
 
         BackHandler {
-            when (tvBack(tvShowingChat, tvShowingPlaylist, inBox = tvHybridOn && tvHybridInRow, hybridShowing = tvHybridOn && !tvHybridHidden)) {
+            when (
+                tvBack(
+                    tvShowingChat, tvShowingPlaylist, inBox = tvHybridOn && tvHybridInRow,
+                    hybridShowing = tvHybridOn && !tvHybridHidden, playingUp = tvPlayingUp > 0
+                )
+            ) {
                 TvBack.CLOSE_FULL_CHAT -> tvShowingChat = false
                 TvBack.CLOSE_PLAYLIST -> tvShowingPlaylist = false
                 TvBack.LEAVE_BOX -> runCatching { videoFocusRequester.requestFocus() }
+                TvBack.CLOSE_PLAYING -> tvPlayingUp = 0
                 TvBack.HIDE_CHAT -> {
                     tvHybridHiddenAfterSeq = messages.value.lastOrNull()?.seq ?: Long.MIN_VALUE
                     tvHybridHidden = true
@@ -711,6 +736,17 @@ fun ChannelScreen(
         // the video, as above.
         LaunchedEffect(notice == null) {
             if (notice == null && !overlayOpen && !tvHybridInRow) runCatching { videoFocusRequester.requestFocus() }
+        }
+
+        // In sync, ↑ shows what's playing: with something playing, and nothing
+        // over the video (put away, should something come). Not on the CyTube
+        // page, which says it itself.
+        val tvPlayingFits = state.syncEnabled && state.media != null && state.player != MediaTypes.Player.WEB &&
+            notice == null && !overlayOpen
+        LaunchedEffect(tvPlayingUp, tvPlayingFits) {
+            if (tvPlayingUp == 0) return@LaunchedEffect
+            if (tvPlayingFits) delay(TvNowPlaying.SHOW_MS.milliseconds)
+            tvPlayingUp = 0
         }
 
         // With sync off the video is the user's own to play, pause and seek
@@ -809,6 +845,12 @@ fun ChannelScreen(
                             }
                             // Not under the notice: OK goes to its buttons.
                             ownControls && notice == null -> onTransportKey(event)
+                            // An embedded page gets the press as well, as it
+                            // always has.
+                            tvPlayingFits && event.key == Key.DirectionUp -> {
+                                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) tvPlayingUp++
+                                state.player != MediaTypes.Player.EMBED
+                            }
                             else -> false
                         }
                     }
@@ -870,8 +912,39 @@ fun ChannelScreen(
                 }
             }
 
+            val chatAtStart = state.hybridChatRight != (LocalLayoutDirection.current == LayoutDirection.Ltr)
+            // ↑ in sync: what's playing, along the top, where neither the
+            // subtitles nor the newest messages are. Under hybrid chat, its
+            // words beside the messages (or its Show chat), not beneath them.
+            AnimatedVisibility(
+                visible = tvPlayingUp > 0 && tvPlayingFits,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(400)),
+                modifier = Modifier.align(Alignment.TopCenter)
+            ) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
+                        .padding(top = 28.dp, bottom = 48.dp)
+                ) {
+                    state.media?.let { media ->
+                        TvNowPlayingText(
+                            title = media.title,
+                            length = media.seconds,
+                            time = vm::roomTime,
+                            next = remember(state.playlist, state.currentUid) { TvNowPlaying.next(state.playlist, state.currentUid) },
+                            modifier = if (tvHybridOn) {
+                                Modifier.padding(horizontal = TV_HYBRID_EDGE_H).clearOfHybridChat(atEnd = !chatAtStart)
+                                    .padding(horizontal = 16.dp)
+                            } else {
+                                Modifier.padding(horizontal = 48.dp)
+                            }
+                        )
+                    }
+                }
+            }
+
             if (state.hybridChatTv) {
-                val chatAtStart = state.hybridChatRight != (LocalLayoutDirection.current == LayoutDirection.Ltr)
                 HybridChatLayer(
                     // Not under the chat screen or the playlist (it slides
                     // back in as they close), nor with Nico on or sync off.
@@ -902,29 +975,49 @@ fun ChannelScreen(
                             messagesFocusable = false,
                             showEmotePickerButton = false,
                             inputFieldModifier = Modifier.focusRequester(tvHybridBox),
-                            // Up while the remote's on CC, or in its menu.
-                            showBox = tvHybridCcAvailable && (tvHybridCcFocused || tvHybridCcMenu),
-                            boxLeading = if (!tvHybridCcAvailable) null else {
+                            // Up while the remote's on CC (or in its menu) or
+                            // on the vote.
+                            showBox = tvHybridCcAvailable && (tvHybridCcFocused || tvHybridCcMenu) ||
+                                voteskip != null && tvHybridVoteFocused,
+                            boxLeading = if (!tvHybridCcAvailable && voteskip == null) null else {
                                 {
-                                    Box(
-                                        Modifier.padding(start = 6.dp, end = 2.dp)
-                                            .onFocusChanged { tvHybridCcFocused = it.hasFocus }
+                                    Row(
+                                        Modifier.padding(start = 6.dp, end = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        TvSubtitleButton(
-                                            options = state.subtitles,
-                                            onSelect = vm::selectSubtitle,
-                                            focusRequester = tvHybridCc,
-                                            onFocused = {},
-                                            // → back to the box; ↓, like ↑, is
-                                            // the box's own (see below).
-                                            onRight = { runCatching { tvHybridBox.requestFocus() } },
-                                            onDown = {},
-                                            onMenuOpen = { tvHybridCcMenu = it }
-                                        )
+                                        // → on to CC, or the box; ↓, like ↑, is
+                                        // the box's own (see below).
+                                        if (voteskip != null) {
+                                            TvVoteskipButton(
+                                                vote = voteskip,
+                                                onVote = vm::voteSkip,
+                                                focusRequester = tvHybridVote,
+                                                onFocus = { tvHybridVoteFocused = it },
+                                                onRight = {
+                                                    runCatching { (if (tvHybridCcAvailable) tvHybridCc else tvHybridBox).requestFocus() }
+                                                },
+                                                onDown = {}
+                                            )
+                                        }
+                                        if (tvHybridCcAvailable) {
+                                            Box(Modifier.onFocusChanged { tvHybridCcFocused = it.hasFocus }) {
+                                                TvSubtitleButton(
+                                                    options = state.subtitles,
+                                                    onSelect = vm::selectSubtitle,
+                                                    focusRequester = tvHybridCc,
+                                                    onFocused = {},
+                                                    onLeft = { if (voteskip != null) runCatching { tvHybridVote.requestFocus() } },
+                                                    onRight = { runCatching { tvHybridBox.requestFocus() } },
+                                                    onDown = {},
+                                                    onMenuOpen = { tvHybridCcMenu = it }
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             },
                             overVideo = true,
+                            groupMessages = true,
                             overVideoOpacity = state.hybridChatOpacity,
                             overVideoOnRight = state.hybridChatRight,
                             fadeOldMessages = state.hybridChatDims,
@@ -996,12 +1089,14 @@ fun ChannelScreen(
                         player = state.player,
                         showEmotes = state.showEmotes,
                         subtitles = state.subtitles,
+                        voteskip = voteskip,
                         chatFilter = state.chatFilters.messages,
                         nameFlairs = state.nameFlairs,
                         onSendChat = onSendChat,
                         chatOverlayOn = chatOverlayOn,
                         onToggleChatOverlay = { chatOverlayOn = !chatOverlayOn },
                         onSelectSubtitle = vm::selectSubtitle,
+                        onVoteSkip = vm::voteSkip,
                         chatBox = chatBox,
                         onExit = { tvShowingChat = false },
                         modifier = Modifier.fillMaxSize(),
@@ -1323,20 +1418,8 @@ fun ChannelScreen(
                     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides TOP_BAR_BUTTON_SIZE) {
                         // Leftmost, with the CC button: the two that only show
                         // up once the channel or the video says so, so their
-                        // arrival moves nothing else along. Compatibility View
-                        // drops this connection (the page has its own), and a
-                        // vote while disconnected goes nowhere.
-                        if (state.canVoteskip && !state.personalPickActive &&
-                            state.channelCurrentMedia != null &&
-                            state.connection == ConnectionState.CONNECTED &&
-                            state.player != MediaTypes.Player.WEB
-                        ) {
-                            VoteskipButton(
-                                voted = state.votedSkip,
-                                tally = state.voteskipTally?.toString(),
-                                onVote = vm::voteSkip
-                            )
-                        }
+                        // arrival moves nothing else along.
+                        state.voteskip?.let { VoteskipButton(voted = it.voted, tally = it.tally, onVote = vm::voteSkip) }
                         // Only when the playing item has subtitles: a custom
                         // manifest's textTracks, Google Drive's, YouTube's
                         // captions, or ones inside the stream itself. Left of
@@ -2733,8 +2816,9 @@ private fun backendNote(state: ChannelUiState): String {
  * touchscreen.
  *
  * When the video has subtitles, the CC button sits left of Nico, as on the
- * phone: the two form the top row, Left/Right move between them, and Up
- * and Down behave the same from either (see TvSubtitleButton).
+ * phone, and left of that the vote to skip, when the channel takes one: they
+ * form the top row, Left/Right move between them, and Up and Down behave the
+ * same from any of them (see TvSubtitleButton, TvVoteskipButton).
  */
 @Composable
 private fun TvChatView(
@@ -2747,12 +2831,15 @@ private fun TvChatView(
     player: MediaTypes.Player,
     showEmotes: Boolean,
     subtitles: SubtitleOptions,
+    /** The vote to skip; null when there's none to offer. */
+    voteskip: Voteskip?,
     chatFilter: List<Float>?,
     nameFlairs: NameFlairs,
     onSendChat: (String) -> Unit,
     chatOverlayOn: Boolean,
     onToggleChatOverlay: () -> Unit,
     onSelectSubtitle: (Int?, String) -> Unit,
+    onVoteSkip: () -> Unit,
     chatBox: ChatBoxState,
     onExit: () -> Unit,
     modifier: Modifier = Modifier,
@@ -2761,15 +2848,17 @@ private fun TvChatView(
 ) {
     val nicoFocusRequester = remember { FocusRequester() }
     val ccFocusRequester = remember { FocusRequester() }
+    val voteFocusRequester = remember { FocusRequester() }
     val chatInputFocusRequester = remember { FocusRequester() }
     var nicoFocused by remember { mutableStateOf(false) }
     var ccFocused by remember { mutableStateOf(false) }
+    var voteFocused by remember { mutableStateOf(false) }
     val ccAvailable = subtitles.available &&
         player != MediaTypes.Player.WEB
     // Whether CC is where focus is (or its menu, opened from it): set when
-    // it gains focus, cleared only when Nico or the chat bar does, so that
-    // focus moving into the menu, or the button's removal clearing focus,
-    // doesn't lose track of it.
+    // it gains focus, cleared only when another stop does (Nico, the chat
+    // bar, the vote), so that focus moving into the menu, or the button's
+    // removal clearing focus, doesn't lose track of it. The vote's the same.
     //
     // The next video having no subtitles takes the CC button away. If it
     // had focus (or its menu did), focus goes to its neighbour Nico rather
@@ -2778,6 +2867,14 @@ private fun TvChatView(
         if (!ccAvailable && ccFocused) {
             ccFocused = false
             runCatching { nicoFocusRequester.requestFocus() }
+        }
+    }
+    // The vote's gone while it had focus (disconnected, say): the same, to
+    // its own neighbour.
+    LaunchedEffect(voteskip == null) {
+        if (voteskip == null && voteFocused) {
+            voteFocused = false
+            runCatching { (if (ccAvailable) ccFocusRequester else nicoFocusRequester).requestFocus() }
         }
     }
     // Focus the Nico toggle on entry so there's an immediate, visible focus
@@ -2827,9 +2924,9 @@ private fun TvChatView(
                     false
                 } else {
                     if (event.type == KeyEventType.KeyUp) {
-                        // The top row (Nico, or CC beside it) leaves; from
-                        // the chat bar, Up goes to Nico first.
-                        if (nicoFocused || ccFocused) onExit() else runCatching { nicoFocusRequester.requestFocus() }
+                        // The top row (Nico, or CC or the vote beside it)
+                        // leaves; from the chat bar, Up goes to Nico first.
+                        if (nicoFocused || ccFocused || voteFocused) onExit() else runCatching { nicoFocusRequester.requestFocus() }
                     }
                     true
                 }
@@ -2851,12 +2948,31 @@ private fun TvChatView(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+            if (voteskip != null) {
+                TvVoteskipButton(
+                    vote = voteskip,
+                    onVote = onVoteSkip,
+                    focusRequester = voteFocusRequester,
+                    onFocus = {
+                        if (it) {
+                            voteFocused = true
+                            ccFocused = false
+                        }
+                    },
+                    onRight = { runCatching { (if (ccAvailable) ccFocusRequester else nicoFocusRequester).requestFocus() } },
+                    onDown = { runCatching { chatInputFocusRequester.requestFocus() } }
+                )
+            }
             if (ccAvailable) {
                 TvSubtitleButton(
                     options = subtitles,
                     onSelect = onSelectSubtitle,
                     focusRequester = ccFocusRequester,
-                    onFocused = { ccFocused = it },
+                    onFocused = {
+                        ccFocused = it
+                        voteFocused = false
+                    },
+                    onLeft = { if (voteskip != null) runCatching { voteFocusRequester.requestFocus() } },
                     onRight = { runCatching { nicoFocusRequester.requestFocus() } },
                     onDown = { runCatching { chatInputFocusRequester.requestFocus() } }
                 )
@@ -2870,17 +2986,21 @@ private fun TvChatView(
                     .focusRequester(nicoFocusRequester)
                     .onFocusChanged {
                         nicoFocused = it.isFocused
-                        if (it.isFocused) ccFocused = false
+                        if (it.isFocused) {
+                            ccFocused = false
+                            voteFocused = false
+                        }
                     }
                     .focusable()
-                    // Left to CC when it's there; Right has nowhere to go.
-                    // Both phases taken, so the default focus search (which
-                    // runs on KeyDown) never picks something else.
+                    // Left to CC when it's there, or the vote; Right has
+                    // nowhere to go. Both phases taken, so the default focus
+                    // search (which runs on KeyDown) never picks something
+                    // else.
                     .onPreviewKeyEvent { event ->
                         when (event.key) {
                             Key.DirectionLeft -> {
-                                if (event.type == KeyEventType.KeyUp && ccAvailable) {
-                                    runCatching { ccFocusRequester.requestFocus() }
+                                if (event.type == KeyEventType.KeyUp && (ccAvailable || voteskip != null)) {
+                                    runCatching { (if (ccAvailable) ccFocusRequester else voteFocusRequester).requestFocus() }
                                 }
                                 true
                             }
@@ -2955,11 +3075,17 @@ private fun TvChatView(
             messagesFocusable = false,
             inputFieldModifier = Modifier
                 .focusRequester(chatInputFocusRequester)
-                .onFocusChanged { if (it.isFocused) ccFocused = false },
+                .onFocusChanged {
+                    if (it.isFocused) {
+                        ccFocused = false
+                        voteFocused = false
+                    }
+                },
             // No touch to pick an emote with on TV, and the picker's grid
             // is its own separate focus surface this screen isn't built to
             // host — see ChatPanel's doc comment on the parameter.
             showEmotePickerButton = false,
+            groupMessages = true,
             coolingDown = chatCoolingDown,
             box = chatBox
             // Spoiler reveal is handled inside ChatRow itself, keyed off
@@ -2979,8 +3105,9 @@ private fun TvChatView(
  * back here, where it started.
  *
  * Right goes to Nico (in hybrid chat, the box) and Down to the chat bar
- * ([onRight], [onDown]); Left has nowhere to go; Up is the screen's own
- * (back to the video). Moves happen on KeyUp and both phases are taken, so
+ * ([onRight], [onDown]); Left to the vote to skip, when it's there ([onLeft]);
+ * Up is the screen's own (back to the video). Moves happen on KeyUp and both
+ * phases are taken, so
  * Compose's own focus search (on KeyDown) never lands on anything else, as
  * with Nico.
  */
@@ -2990,6 +3117,7 @@ private fun TvSubtitleButton(
     onSelect: (Int?, String) -> Unit,
     focusRequester: FocusRequester,
     onFocused: (Boolean) -> Unit,
+    onLeft: () -> Unit,
     onRight: () -> Unit,
     onDown: () -> Unit,
     /** Its menu opening and closing (hybrid chat keeps its box up while the
@@ -2997,6 +3125,10 @@ private fun TvSubtitleButton(
     onMenuOpen: (Boolean) -> Unit = {}
 ) {
     var focused by remember { mutableStateOf(false) }
+    // The Left being let go was pressed here too. One pressed in hybrid chat's
+    // box, which moves on as it goes down, comes up here: it only came as far
+    // as this, and doesn't go on to the vote as well.
+    var leftPressed by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var menuOptions by remember { mutableStateOf(options) }
     // As on the phone: the menu closes when the item changes under it.
@@ -3019,7 +3151,10 @@ private fun TvSubtitleButton(
                 .focusRequester(focusRequester)
                 .onFocusChanged {
                     focused = it.isFocused
-                    if (it.isFocused) onFocused(true)
+                    if (it.isFocused) {
+                        leftPressed = false
+                        onFocused(true)
+                    }
                 }
                 .focusable()
                 .onPreviewKeyEvent { event ->
@@ -3027,7 +3162,14 @@ private fun TvSubtitleButton(
                     when (event.key) {
                         Key.DirectionRight -> { if (up) onRight(); true }
                         Key.DirectionDown -> { if (up) onDown(); true }
-                        Key.DirectionLeft -> true
+                        Key.DirectionLeft -> {
+                            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) leftPressed = true
+                            else if (up && leftPressed) {
+                                leftPressed = false
+                                onLeft()
+                            }
+                            true
+                        }
                         Key.Enter, Key.DirectionCenter, Key.NumPadEnter -> {
                             if (up) when {
                                 options.names.size > 1 -> { menuOptions = options; menuOpen = true }

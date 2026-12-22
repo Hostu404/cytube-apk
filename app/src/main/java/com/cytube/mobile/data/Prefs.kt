@@ -67,8 +67,8 @@ data class Settings(
      *  On by default. */
     val youTubeNative: Boolean = true,
     /** Someone's messages in a row go under their name once, like Discord,
-     *  instead of each with its own name and time. Phone only; off by
-     *  default. */
+     *  instead of each with its own name and time. Phone only, off by
+     *  default; TV always does it. */
     val groupChat: Boolean = false,
     /** A channel's own background picture behind the top of its screen
      *  (see ChannelBackdrop). Phone only; on by default. */

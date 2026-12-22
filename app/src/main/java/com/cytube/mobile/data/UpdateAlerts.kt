@@ -28,7 +28,7 @@ import java.time.Instant
 import java.time.LocalDate
 import kotlin.time.Duration.Companion.milliseconds
 
-/** Something to tell everyone on the home page (phone app only): a newer build to get ([update]), or
+/** Something to tell everyone on the home page: a newer build to get ([update]; all that TV shows), or
  *  a message from alerts.json, shown up to and including [until]. [id] is what dismissing it keeps. */
 @Immutable
 data class AppAlert(
@@ -40,9 +40,9 @@ data class AppAlert(
 )
 
 /**
- * The phone app's update and news alerts, kept light: no permission beyond the internet access the
- * app has anyway, nothing in the background, never on TV. As the home page opens, at most every
- * [CHECK_EVERY_MS], two small reads from GitHub:
+ * The app's update and news alerts, kept light: no permission beyond the internet access the app has
+ * anyway, nothing in the background. As the home page opens, at most every [CHECK_EVERY_MS], two small
+ * reads from GitHub:
  *  - the release this build follows (a nightly build the nightly release, any other the latest
  *    proper release): published after this copy of the app was installed or last updated, it's an
  *    update alert, linking to the release's page;
@@ -53,13 +53,16 @@ data class AppAlert(
  */
 class UpdateAlerts(private val context: Context) {
 
-    /** What to show now: found, not dismissed, and not past its last day (by the phone's own date).
+    /** What to show now: found, not dismissed, not past its last day (by the phone's own date), and,
+     *  for an update, not here already: what was found before updating is kept until the next look.
      *  Only when that changes, not on every other write to the settings store. */
     val shown: Flow<List<AppAlert>> = context.dataStore.data
         .map { p ->
             val dismissed = p[DISMISSED].orEmpty()
             val today = LocalDate.now()
-            AppAlerts.decode(p[FOUND]).filter { it.id !in dismissed && (it.until == null || !today.isAfter(it.until)) }
+            AppAlerts.decode(p[FOUND]).filter {
+                it.id !in dismissed && (it.until == null || !today.isAfter(it.until)) && !AppAlerts.isInstalled(it, installedAt)
+            }
         }
         .distinctUntilChanged()
         .catch { if (it is IOException) emit(emptyList()) else throw it }
@@ -87,7 +90,7 @@ class UpdateAlerts(private val context: Context) {
             if (release is Fetched.Failed && news is Fetched.Failed) return
             val before = AppAlerts.decode(p[FOUND])
             val update = when (release) {
-                is Fetched.Body -> listOfNotNull(release.json?.let { AppAlerts.updateFrom(it, installedAt(), nightly) })
+                is Fetched.Body -> listOfNotNull(release.json?.let { AppAlerts.updateFrom(it, installedAt, nightly) })
                 Fetched.Missing -> emptyList()
                 Fetched.Failed -> before.filter { it.update }
             }
@@ -138,13 +141,16 @@ class UpdateAlerts(private val context: Context) {
         }
     }
 
-    /** When this copy of the app was installed or last updated; unknown, never older than a release. */
-    private fun installedAt(): Long = runCatching {
-        val pm = context.packageManager
-        val info = if (Build.VERSION.SDK_INT >= 33) pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
-            else @Suppress("DEPRECATION") pm.getPackageInfo(context.packageName, 0)
-        info.lastUpdateTime
-    }.getOrDefault(Long.MAX_VALUE)
+    /** When this copy of the app was installed or last updated (which ends the app, so it's looked up
+     *  once); unknown, never older than a release. */
+    private val installedAt: Long by lazy {
+        runCatching {
+            val pm = context.packageManager
+            val info = if (Build.VERSION.SDK_INT >= 33) pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+                else @Suppress("DEPRECATION") pm.getPackageInfo(context.packageName, 0)
+            info.lastUpdateTime
+        }.getOrDefault(Long.MAX_VALUE)
+    }
 
     private companion object {
         /** Twice a day at most, a few seconds after the home page opens. */
@@ -169,6 +175,8 @@ internal object AppAlerts {
     const val MAX_TEXT = 200
     const val NIGHTLY_PAGE = "https://github.com/Hostu404/cytube-apk/releases/tag/nightly"
     const val LATEST_PAGE = "https://github.com/Hostu404/cytube-apk/releases/latest"
+    /** An update alert's id: this, then when it came out. */
+    private const val UPDATE_ID = "update:"
 
     /** A nightly build: "classless nightly 6 Nov". */
     fun isNightly(versionName: String): Boolean = versionName.contains(" nightly ")
@@ -182,7 +190,15 @@ internal object AppAlerts {
         val name = release.text("name").ifBlank { release.text("tag_name") }.trim().take(60)
         val text = if (nightly) "New nightly: " + name.removePrefix("Nightly ").ifBlank { "out now" }
             else "New version: " + name.ifBlank { "out now" }
-        return AppAlert("update:$published", text, if (nightly) NIGHTLY_PAGE else LATEST_PAGE, update = true)
+        return AppAlert("$UPDATE_ID$published", text, if (nightly) NIGHTLY_PAGE else LATEST_PAGE, update = true)
+    }
+
+    /** Whether the update [alert] tells of is here already: the app was installed or updated
+     *  ([installedAtMs]) after it came out, as in [updateFrom]. */
+    fun isInstalled(alert: AppAlert, installedAtMs: Long): Boolean {
+        if (!alert.update) return false
+        val published = runCatching { Instant.parse(alert.id.removePrefix(UPDATE_ID)) }.getOrNull() ?: return false
+        return published.toEpochMilli() <= installedAtMs
     }
 
     /**

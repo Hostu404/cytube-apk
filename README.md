@@ -2,7 +2,7 @@
 
 **A native CyTube client for Android, Android TV and Amazon Fire TV.**
 
-Watch videos in sync with others, chat in real time, add to the playlist and use channel emotes, as a real Android app rather than the CyTube website wrapped in a WebView. The interface adapts to phones, tablets and TVs.
+Watch videos in sync with others, chat in real time, add to the playlist and use channel emotes, in a real Android app rather than the CyTube website wrapped in a WebView. It adapts to phones, tablets and TVs.
 
 [![Latest release](https://img.shields.io/github/v/release/Hostu404/cytube-apk?label=latest&sort=date)](https://github.com/Hostu404/cytube-apk/releases/latest)
 [![Nightly](https://img.shields.io/github/release-date-pre/Hostu404/cytube-apk?label=nightly)](https://github.com/Hostu404/cytube-apk/releases/tag/nightly)
@@ -42,191 +42,127 @@ use out of it:
 
 ### Watching
 
-* Playback stays in sync with the room, with an adjustable sync tolerance. Small drift is corrected by briefly speeding up or slowing down rather than jumping.
-* Native playback for YouTube, direct files, HLS, Google Drive, Streamable and PeerTube
-* YouTube in the app's own player, with picture-in-picture and no YouTube ads. Live streams, and videos it can't get or that don't start, play in YouTube's embedded player instead, by themselves; turn off **Use native player for YouTube** in Settings to always use that
-* Embedded playback for Dailymotion, Vimeo, Odysee, custom embeds (such as 8chan) and YouTube's live streams — the video plays inside the app while chat, playlist and sync stay native
-* Compatibility View (the full CyTube page) as a fallback for sources neither can handle, such as Twitch
-* Plays DTS, Dolby Digital and Dolby TrueHD audio (common in film rips) even on devices that can't decode it themselves, using built-in FFmpeg decoders
-* For videos offered in several qualities, picks one your connection can handle, steps down if playback stalls and back up when it can
-* Turn off "stay in sync" to watch your own picks from the playlist without affecting anyone else; it moves on to your next pick when one finishes
-* Subtitles: the **CC** button turns on and picks a video's subtitles (a custom manifest's files, a Google Drive video's, YouTube's captions in your language and English, or the stream's own). Off until you turn them on, then on for the next video too
-* Fullscreen and mute toggle
-* Lights down (phone): **Lights down** in the ⋮ menu dims everything around the video. Touch the screen to lift them a little for a moment; everything still works while dimmed
-* Background play (phone): leave the app or turn the screen off and what's playing carries on, embeds included, with no notification (a YouTube embed even moves on to the room's next YouTube video). It lasts as long as Android lets the app run, on some phones only a few minutes
+* **In sync with the room**, within a tolerance you set. Small drift is corrected by playing slightly faster or slower, not by jumping. Turn off **Stay in sync** to watch your own picks from the playlist instead.
+* **Native playback** for YouTube, direct files, HLS, Google Drive, Streamable and PeerTube. Dailymotion, Vimeo, Odysee and custom embeds play in their own players inside the app, and anything else, such as Twitch, in Compatibility View (the full CyTube page).
+* **YouTube without ads**, in the app's own player. Live streams, and videos it can't get, play in YouTube's embedded player instead.
+* **Subtitles** from the **CC** button. Turn them on and they stay on for the next video.
+* **DTS, Dolby Digital and Dolby TrueHD audio**, even on devices that can't decode it.
+* **Quality** that suits your connection, stepping down if playback stalls and back up when it can.
+* **On a phone:** picture-in-picture (turn it on in Settings), **Lights down** in the ⋮ menu to dim everything but the video, and background play: leave the app or turn the screen off and the video carries on for as long as Android allows, on some phones only a few minutes.
 
 ### Chat
 
-* Real-time chat with custom channel emotes
-* Messages that mention your name are highlighted
-* Drink calls: a moderator's `/d` stands out in an amber box (an amber edge over video), with the channel's drink count above the chat
-* Private messages (phone): tap a PM's name to reply, or the mail icon in the user list to start one
-* Ignore: the block symbol by a name in the user list hides that person's chat and private messages, including what they've already said. Only you can tell. Unignore them there, or under **Ignored users** in Settings (phone)
-* Tap an emote in chat to reuse it
-* Channel emote effects: on channels that set them up, modifiers like `/reverse`, `/rainbow` or `/overlay` flip, tint, stack and animate the emote after them, in chat and the Niconico overlay, as on the website
-* Niconico-style chat overlay across the video: pick **Nico** from the chat button in the top bar. In Settings under **Nico chat**, **Emotes only** flies just the emotes, **Text only** just the text, and **Emote opacity** makes the flying emotes see-through (10–100%)
+* The channel's emotes and their effects (`/reverse`, `/rainbow`, `/overlay` and so on). Tap an emote in chat to reuse it.
+* Messages that mention you are highlighted. A moderator's `/d` drink calls stand out in amber, with the count above the chat.
+* Private messages (phone): tap a PM's name to reply, or the mail icon in the user list to start one.
+* Ignore someone with the block symbol by their name in the user list. Only you can tell.
+* **Group messages** (Settings) puts messages in a row from one person under one name. TVs always do.
 
-### Hybrid chat
+The chat button in the top bar puts chat over the video, in one of two ways (more on both in Settings):
 
-The channel's chat over fullscreen video, down one side, and fully usable: scroll back, type, use emotes and private messages. On a phone, pick **Hybrid** from the chat button in the top bar, and it shows whenever the video is fullscreen. On a TV, turn on **Show hybrid chat** in Settings (see Android TV below).
-
-* Names and messages on one line with a soft shadow, so plenty of messages fit
-* While it's up, the video itself can't be touched: a tap brings up the fullscreen controls (exit, the title, **Hide chat** and the message box) or puts them away, and Niconico comments don't fly
-* **Fade old messages** (on by default): each message fades 15 seconds after it's posted, so older ones are already faded when chat opens, including the history you get when you join. Scroll the chat to bring them all back; they fade again 10 seconds after you stop
-* A message that mentions you glows blue as it comes in
-* **Hide chat** (or Back) puts it away and gives you the player back. **Show chat** brings it back with a count of what you missed, lit up blue if someone mentioned you and saying PM if a private message came
-* The message box tucks itself away after 6 seconds with nothing typed. With a physical keyboard, just start typing and it goes into the message box
-* Links show as plain text, so a stray tap can't open one
-* In Settings under **Hybrid chat**: **Side** (left by default), **Opacity** (20–100%) and **Text size** (80–200%; emotes grow with the text)
+* **Nico:** messages fly across it, Niconico style. All of each message, or just the emotes or the text.
+* **Hybrid:** the whole chat down one side of the fullscreen video, to scroll, type and use emotes in. Messages fade after 15 seconds until you scroll, mentions glow blue, and **Hide chat** puts it away and counts what you miss.
 
 ### Channels
 
-* Browse and join channels, with favorites and recently joined
-* Add videos to the playlist from a link (phone), with **Play next** if the channel allows it. Links from your phone's share sheet work as they are: YouTube mobile, Shorts and `youtu.be` links, links pasted with a title around them, and short links like `t.co`
-* Vote in polls; results stay visible after a poll closes
-* User list, channel notice, password-protected channels and guest access
-* The channel's own style, read from its CSS as on the website and updated as soon as the channel changes it: staff and per-person name colours (in chat and the user list), name flair such as a 🎂 by someone's name on their birthday, chat text styles and glows, text that shakes, spins, pulses or scrolls, a black-and-white or tinted chat during events, falling snow (**Falling effects** in Settings), emote effects and emote limits, and messages the channel hides
-* The channel page uses CyTube's familiar Slate greys, toned down for comfortable viewing
-* Tap the channel name to refresh chat and playback
-* Opens `cytu.be/r/<channel>` links straight into the app
+* Browse and join channels, with favorites, recently joined, passwords and guest access. Opens `cytu.be/r/<channel>` links.
+* Add videos from a link (phone), with **Play next** if the channel allows it. Shorts, `youtu.be`, `t.co` and other shared links work as they are.
+* Vote in polls, and to skip a video, where the channel lets you.
+* The channel's own style, read from its CSS: name colours and flair, chat text colours, glows and moving text, backgrounds, falling snow, tints during events, and messages it hides.
+* Tap the channel name to refresh chat and playback.
 
 ### Moderating
 
-Moderators, admins and owners get the website's own tools on a phone, each shown only where the channel's permissions let your rank use it:
+On a phone, moderators, admins and owners get the website's own tools, each only where the channel lets your rank use it:
 
-* **User list:** the gavel by a name shows their other names (and their address, where the server says it), gives or takes the leader, and kicks, mutes, shadow mutes, unmutes, bans (by name or IP address) or sets the rank of anyone ranked below you
-* **Playlist:** an item's ⋮ plays it next, moves it up or down, or makes it temporary or permanent; the ⋮ by the search box shuffles or clears the playlist, and locks or unlocks it
-* **Polls:** open one (with hidden results or a time it closes by itself, if you like) and end it
-* **The channel's ⋮ menu, under Moderation:** **Name colour on my messages** and **See shadow-muted chat** (struck through when shown), both off by default as on the website; the **Channel options** (voteskip, video length, AFK, chat throttling, new-account delays, and for admins the page title, password, outside CSS and JS links and the rest), the **Notice**, the **Moderators** list (give, change or take away ranks, as the website lets yours), the **Ban list** (unban), and clear chat for everyone
+* **People:** the gavel by a name in the user list (kick, mute, ban, rank, leader and more).
+* **Playlist and polls:** the playlist's ⋮ menus, and opening and ending polls.
+* **The channel:** **Moderation** in its ⋮ menu (channel options, notice, moderators, ban list, clear chat and more).
 
-Chat commands such as `/kick`, `/ban`, `/mute` and `/clear` work in the message box too, and `/m ` before a message shows your name colour for that one. The channel's permissions, chat filters, emotes, CSS and JS editors and log are still on the website.
+Chat commands such as `/kick` and `/ban` work too. Permissions, chat filters, emotes, the CSS and JS editors and the log are still on the website.
 
 ### Android TV / Fire TV
 
-Works with a TV remote's D-pad. From the video, press **Down**:
+Works with a TV remote's D-pad. On the video:
 
-* With "stay in sync" **on** (Settings), Down opens a full-screen chat view. When the video has subtitles, press **Left** from the Niconico square to reach the **CC** button. Press **Up** or **Back** to return to the video.
-* With **Show hybrid chat** on as well (Settings, off by default), chat runs down one side of the video instead, and Down goes to its message box: **OK** opens the keyboard, **Left** reaches **CC** when the video has subtitles, and **Up** or **Back** returns to the video. **Back** on the video hides chat, leaving **↓ Show chat** with what's come in (blue for a mention, PM for a private message); **Down** brings it back, and **Back** again leaves the channel.
-* With "stay in sync" **off**, the video is yours to control: **OK** plays and pauses, **Left** and **Right** skip back and forward 10 seconds (hold to keep going), and the remote's own play/pause, rewind and fast-forward buttons work too. A bar along the bottom shows where you are. Down opens a full-screen playlist for picking your own videos (chat isn't available in this mode): it opens on what's playing, **OK** plays an item and takes you back to the video, and the search box at the top only brings up the keyboard when you press **OK** on it. **Back** returns to the video.
+| | In sync | In sync, with hybrid chat | Not in sync |
+| --- | --- | --- | --- |
+| **Up** | What's playing and what's next | What's playing and what's next | – |
+| **Down** | Chat screen | Chat's message box | Playlist, to pick your own videos |
+| **OK** | – | – | Play or pause |
+| **Left**, **Right** | – | – | Skip 10 seconds (hold to keep going) |
+| **Back** | Leave the channel | Hide chat, then leave the channel | Leave the channel |
 
-Adding videos and sending private messages are phone-only.
+* **Stay in sync** and **Show hybrid chat** (off by default) are in Settings. There's no chat when you're not in sync, and the remote's own play, rewind and fast-forward buttons work.
+* In chat, **Left** goes to **CC** when the video has subtitles, then to the vote to skip when the channel lets you vote. **OK** on the message box opens the keyboard. **Up** or **Back** returns to the video.
+* The square at the top of the chat screen turns Nico on.
+* Chat text shows in the channel's colours, without glows or movement.
+* When there's a new version, the home page says so beside the app's name.
+* Phone only: adding videos, sending private messages, polls, the user list and the moderating tools.
 
 ---
 
 ## Download
 
+Needs **Android 8.0 or newer**. A CyTube account is optional.
+
 Download the APK from the [releases page](https://github.com/Hostu404/CyTube-APK/releases/latest), open it on your device and install it. You may need to allow installing apps from unknown sources.
 
-**Android TV / Fire TV:** the easiest way is [Downloader](https://amzn.to/2Ihmizw) (search "Downloader" on the Fire TV Appstore). Enter the direct link to the APK and it installs it for you. You'll need "Apps from Unknown Sources" turned on for Downloader, under Settings → My Fire TV → Developer Options.
+**Android TV / Fire TV:** the easiest way is [Downloader](https://amzn.to/2Ihmizw) (search "Downloader" on the Fire TV Appstore). Turn on "Apps from Unknown Sources" for it under Settings → My Fire TV → Developer Options, then enter the direct link to the APK.
 
-There's no Play Store or Amazon Appstore listing — this is a hobby project, distributed as an open-source APK.
-
----
-
-## Requirements
-
-* **Android 8.0 (API 26) or newer**
-* Internet connection
-* A CyTube account is optional
+There's no Play Store or Amazon Appstore listing: this is a hobby project, distributed as an open-source APK.
 
 ---
 
 ## Privacy & Security
 
-* **Your login.** Your password goes once, straight to your CyTube server, and is never stored. The app keeps only the session cookie it gets back: encrypted on the device if you stay logged in, otherwise in memory until the app closes. CyTube can't end a session from an app, so after you log out the server still accepts that cookie until it expires or you change your password.
-* **Compatibility View** gets the cookie too, and Android's WebView saves it unencrypted, as a browser does. If you didn't stay logged in, the app takes it back out on its next start; logging out removes it as well.
-* **The `ip-session` cookie** CyTube gives every visitor is kept, so a channel's wait for new visitors counts from your first visit rather than every reconnect. It holds your IP address and isn't tied to your account.
+* **Your login.** Your password goes once, straight to your CyTube server, and is never stored. The app keeps only the session cookie it gets back: encrypted on the device if you stay logged in, otherwise in memory until the app closes. After you log out, the server still accepts that cookie until it expires or you change your password.
+* **Compatibility View** gets the cookie too, and Android's WebView saves it unencrypted, as a browser does. Logging out removes it; if you didn't stay logged in, so does the app's next start.
+* **The `ip-session` cookie** CyTube gives every visitor is kept, so a channel's wait for new visitors counts from your first visit. It holds your IP address and isn't tied to your account.
 * **Channels.** Their CSS is only read, and their scripts are never run. The app loads only what the channel's own page would: its stylesheets, its background picture (**Channel backgrounds** in Settings) and the pictures its CSS puts by names.
 * **YouTube.** The app's own player uses the anonymous visitor cookies YouTube hands out, as yt-dlp does, kept in memory only.
-* **This repository.** At most twice a day the app downloads one small file from it on GitHub, [`youtube-clients.json`](youtube-clients.json). Nothing about you is sent with it.
-* **Your home network is off limits.** Nothing a channel links to can make the app connect to your router, a NAS, other devices at home or the phone itself (a proxy you use still works), so a video hosted on your home network won't play.
-
-The full source code is in this repository for anyone to inspect.
+* **GitHub.** At most twice a day the app reads [`youtube-clients.json`](youtube-clients.json) from this repository, and looks for a new version and news ([`alerts.json`](alerts.json)). Nothing about you is sent.
+* **Your home network is off limits.** Nothing a channel links to can make the app connect to your router, a NAS, other devices at home or the phone itself, so a video hosted at home won't play. A proxy you use still works.
 
 ---
 
 ## Current limitations
 
-* CyTube supports a huge range of media sources, and some play better than others.
-* Some playback synchronisation edge cases remain.
+* Some media sources play better than others, and some sync edge cases remain.
 * Odysee videos need a tap on their play button to start, and don't follow the leader skipping to a new point until you rejoin the channel.
-* If you switch channels very quickly, CyTube may briefly refuse the connection ("Too many connections from your network"); the app waits a few seconds and connects again by itself.
-* YouTube in the app's own player works only as long as YouTube keeps handing out streams the way the app asks for them. When it stops, YouTube videos play in YouTube's own embedded player, as they did before.
-* A channel's CSS is followed for the looks listed under Channels, not in full: its page layout, the fonts it loads and its screen-size (`@media`) rules are left out.
-
-The app is actively being developed, so behaviour may change between releases.
-
----
+* If you switch channels very quickly, CyTube may briefly refuse the connection. The app connects again by itself.
+* YouTube in the app's own player works only as long as YouTube keeps handing out streams the way the app asks for them. When it stops, YouTube videos play in YouTube's embedded player.
+* A channel's page layout, fonts and screen-size (`@media`) rules are left out.
 
 ## Reporting a problem
 
 [**Open an issue →**](https://github.com/Hostu404/CyTube-APK/issues)
 
-Please include:
-
-* Device model, Android version and app version
-* The CyTube channel, if relevant
-* What you expected to happen, what actually happened, and steps to reproduce it
-
-Screenshots or logs are useful when available.
+Say which device, Android version and app version you have, the channel if it matters, what happened, what you expected, and how to make it happen again. Screenshots and logs help.
 
 ---
 
 ## For developers
 
-The project is split into separate parts for the CyTube connection, playback, chat and the app's UI.
-
-Built with Kotlin 2.4, Jetpack Compose (BOM 2026.12) and Media3 1.11, on Android Gradle plugin 9.4 and Gradle 9.9, compiling against API 37.1. Every library and its version is listed in [`gradle/libs.versions.toml`](gradle/libs.versions.toml).
-
-### Build from source
+Built with Kotlin, Jetpack Compose and Media3. Every library and its version is in [`gradle/libs.versions.toml`](gradle/libs.versions.toml).
 
 ```bash
 git clone https://github.com/Hostu404/CyTube-APK.git
+cd CyTube-APK
+./gradlew assembleRelease
 ```
 
-Open the project in an Android Studio that supports Android Gradle plugin 9.4 and let Gradle sync, or build from the command line with `./gradlew assembleRelease` (`.\gradlew assembleRelease` on Windows). Building needs JDK 17 or newer and the Android SDK platform for API 37.1. The build itself runs on JDK 17: if that machine has only a newer one, Gradle downloads a JDK 17 the first time (into its own folder, `~/.gradle/jdks`).
+On Windows that's `.\gradlew assembleRelease`. Or open it in an Android Studio that supports Android Gradle plugin 9.4. It needs the Android SDK platform for API 37.1 and JDK 17 or newer (with only a newer one, Gradle downloads a JDK 17 for itself). Release builds are signed only if you add a `keystore.properties` file (see [`keystore.properties.example`](keystore.properties.example)).
 
-Release builds are signed only if you add a `keystore.properties` file (see `keystore.properties.example`); without one, the project still builds unsigned.
+**YouTube.** The app asks YouTube for a video's stream the way [yt-dlp](https://github.com/yt-dlp/yt-dlp) does, as one of YouTube's own apps (a "client"). Which one is in [`youtube-clients.json`](youtube-clients.json), which the **YouTube clients** workflow updates daily from yt-dlp. To turn the app's own YouTube player off, set `"enabled"` to `false` in that file: phones pick it up within 12 hours, and the workflow leaves it off until you set it back to `true`. Search Logcat for `CyTubeYouTube` to see why a video fell back to YouTube's player.
 
-### YouTube in the app's own player
-
-The app asks YouTube's player API for a video's HLS stream the way [yt-dlp](https://github.com/yt-dlp/yt-dlp) does without YouTube's JavaScript: as one of YouTube's own apps (a "client"). Which client, and what it sends, come from [`youtube-clients.json`](youtube-clients.json), which the app reads from this repository at most twice a day and keeps a copy of (falling back to the values it was built with). The **YouTube clients** workflow updates it daily from the latest yt-dlp, committing only when the clients change. yt-dlp runs in a job that can't change the repository; a second job, which runs nothing it downloads, checks the result against the app's own rules and commits only that file. If yt-dlp's data isn't as expected, the run fails, leaves the file alone and GitHub emails you; if yt-dlp has no such client any more, the file turns the feature off.
-
-To turn it off yourself, set `"enabled"` to `false` in the file on GitHub: phones pick it up within 12 hours, and the workflow leaves it off until you set it back to `true`. A video that can't play natively plays in YouTube's embedded player, and after three in a row the app stops trying for an hour. Search Logcat for `CyTubeYouTube` to see why a video fell back.
-
-### The Watch workflow
-
-The **Watch** workflow emails what needs a look, and nothing else:
-
-* **Channels** (Mondays and Thursdays): it checks the channels listed in [`.github/watch.json`](.github/watch.json) for notable effects the app doesn't show yet. That means animated or filtered parts of the page, decorations over it, falling or floating things the app's snow doesn't draw, and effects done by a channel's script. Small changes like fonts or colours never count. Each effect is reported once per channel, with the CSS that makes it.
-* **YouTube** (every day): it asks YouTube for two public videos exactly as the app does, with [`youtube-clients.json`](youtube-clients.json). It emails when the app's own player stops working (two checks in a row) and when it works again.
-
-It sends mail through an account set in the repository's secrets: `MAIL_TO` (where it goes), `MAIL_USERNAME` and `MAIL_PASSWORD` (the account it's sent from; for Gmail, an app password), and optionally `MAIL_SERVER` and `MAIL_PORT`. Without them, each run's summary on GitHub still has the report.
+**Watch.** This workflow emails you when a channel in [`.github/watch.json`](.github/watch.json) uses a notable effect the app doesn't show yet, and when YouTube stops working in the app's own player or works again. The top of [`watch.yml`](.github/workflows/watch.yml) lists the mail settings it needs.
 
 ---
 
 ## Credits
 
-This app exists because of [CyTube](https://github.com/calzoneman/sync)
-itself — all of the protocol behaviour here (sync logic, emote handling,
-frame shapes) is a port of what CyTube's own client and server already do,
-not something invented from scratch. It also depends on:
-
-- [Jetpack Compose](https://developer.android.com/jetpack/compose) and
-  [Media3/ExoPlayer](https://developer.android.com/media/media3) — UI and
-  playback
-- [Socket.IO (Java client)](https://github.com/socketio/socket.io-client-java) —
-  the same realtime protocol the CyTube site itself speaks
-- [OkHttp](https://square.github.io/okhttp/) — networking
-- [Jsoup](https://jsoup.org/) — parsing/sanitising the HTML CyTube sends for
-  chat, MOTDs, and polls
-- [Coil](https://coil-kt.github.io/coil/) — image and animated-GIF loading
-- [NextLib](https://github.com/anilbeesetti/nextlib) and [FFmpeg](https://ffmpeg.org/) —
-  software audio decoders for formats a device can't play itself (DTS,
-  Dolby Digital, TrueHD)
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp) — how the app asks YouTube for
-  a stream follows yt-dlp, and the YouTube clients workflow copies its
-  current client details
+This app exists because of [CyTube](https://github.com/calzoneman/sync) itself: its sync logic, emote handling and protocol are a port of what CyTube's own client and server already do. It also depends on [Jetpack Compose](https://developer.android.com/jetpack/compose), [Media3/ExoPlayer](https://developer.android.com/media/media3), the [Socket.IO Java client](https://github.com/socketio/socket.io-client-java), [OkHttp](https://square.github.io/okhttp/), [Jsoup](https://jsoup.org/), [Coil](https://coil-kt.github.io/coil/), [NextLib](https://github.com/anilbeesetti/nextlib) and [FFmpeg](https://ffmpeg.org/) (audio a device can't decode itself), and [yt-dlp](https://github.com/yt-dlp/yt-dlp) (how it asks YouTube for a stream).
 
 ---
 

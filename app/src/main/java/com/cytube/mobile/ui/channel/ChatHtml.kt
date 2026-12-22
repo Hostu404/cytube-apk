@@ -5,6 +5,7 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.StringAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
 import com.cytube.mobile.net.EmoteEffects
 import com.cytube.mobile.net.EmoteLimit
@@ -23,7 +24,9 @@ import androidx.compose.ui.unit.em
 import com.cytube.mobile.net.TextLook
 import com.cytube.mobile.net.TextMotion
 import com.cytube.mobile.net.TextShadow
+import com.cytube.mobile.net.colorsOnly
 import com.cytube.mobile.net.cssColor
+import com.cytube.mobile.net.gradientColorAt
 import com.cytube.mobile.net.inlineTextLook
 import com.cytube.mobile.net.overArgb
 import com.cytube.mobile.net.readableArgb
@@ -31,6 +34,7 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
+import java.text.BreakIterator
 
 /**
  * CyTube chat messages arrive as sanitized HTML, not plain text — chat
@@ -72,6 +76,11 @@ object ChatHtml {
      *  [Rendered.motions]); never an address, as an emote's is. */
     private const val MOTION_ID = "motion:"
 
+    /** TV: marks text under a gradient (its index in RenderCtx.gradients)
+     *  while a message is read; then its letters get their colours (see
+     *  gradientLetters). */
+    private const val GRADIENT_TAG = "GRADIENT"
+
     private val GREENTEXT = Color(0xFF789922)
     private val SPOILER = Color(0xFF444444)
 
@@ -108,6 +117,9 @@ object ChatHtml {
 
         /** How the text the CSS moves moves, in MOTION_TAG order. */
         val motions = ArrayList<TextMotion>()
+
+        /** TV: the gradients its text is under, in GRADIENT_TAG order. */
+        val gradients = ArrayList<List<Int>>()
 
         /** Inside text that moves: what's in it moves with it (a box inside
          *  a moving box isn't moved again). */
@@ -354,7 +366,7 @@ object ChatHtml {
             walk(body, this, ctx)
             flushStack(this, ctx)
             if (greentext) pop()
-        }
+        }.gradientLetters(ctx.gradients)
         // Emotes left out at the end of a message leave the space before the
         // first of them behind ("A B C " for "A B C D E"); drop it.
         if (ctx.droppedEmote) {
@@ -728,7 +740,8 @@ object ChatHtml {
         // A box's background colour (a .well in the notice) fills the box on
         // the page; behind its text here, it would highlight every line.
         if (tag in BLOCK_TAGS && look?.background != null) look = look.copy(background = null)
-        return look
+        // TV: a style written on it gives its colours alone too.
+        return if (ctx.effects.textColorsOnly) look?.colorsOnly() else look
     }
 
     /** What of [motion] (its classes') moves [el], as the page shows it
@@ -838,7 +851,7 @@ object ChatHtml {
      *  on the page ([addClass]: a /me action, a shout, a poll notice), from
      *  its CSS; null for as usual. Greentext has its own (see render). */
     fun kindLookOf(effects: EmoteEffects, addClass: String?): TextLook? =
-        addClass?.takeIf { it != "greentext" }?.let { effects.textLooks[it] }
+        addClass?.takeIf { it != "greentext" }?.let { messageLook(effects, it) }
 
     /** Whether [el] is on lines of its own: a box by its tag (unless the
      *  CSS keeps its class within a line), or by its class's display. */
@@ -885,12 +898,45 @@ object ChatHtml {
         }
         // A look that only moves its text has no style to give it.
         if (look.motion != null && look.copy(motion = null) == TextLook()) return pushed
-        builder.pushStyle(spanStyleOf(look))
-        return pushed + 1
+        // TV: a gradient, by the letter.
+        val gradient = look.gradient?.takeIf { ctx.effects.textColorsOnly }
+        builder.pushStyle(spanStyleOf(if (gradient == null) look else look.copy(gradient = null)))
+        if (gradient == null) return pushed + 1
+        builder.pushStringAnnotation(GRADIENT_TAG, ctx.gradients.size.toString())
+        ctx.gradients.add(gradient)
+        return pushed + 2
+    }
+
+    /**
+     * TV: each letter under one of [gradients] (see GRADIENT_TAG) in a colour
+     * of its own from along it, not one brush across them all as on a phone.
+     * A brush paints the dark shadow under chat over the video as well, which
+     * makes a glow of it.
+     */
+    private fun AnnotatedString.gradientLetters(gradients: List<List<Int>>): AnnotatedString {
+        if (gradients.isEmpty()) return this
+        return flatMapAnnotations { range ->
+            if (range.tag != GRADIENT_TAG) return@flatMapAnnotations listOf(range)
+            val colors = gradients[(range.item as StringAnnotation).value.toInt()].map { readableArgb(it, PAGE) }
+            val under = text.substring(range.start, range.end)
+            // Whole letters: never half an emoji, or a letter without its accent.
+            val letters = BreakIterator.getCharacterInstance().apply { setText(under) }
+            generateSequence(0) { letters.next().takeIf { it != BreakIterator.DONE } }.zipWithNext { from, to ->
+                val color = Color(gradientColorAt(colors, (from + to) / 2f / under.length))
+                AnnotatedString.Range(SpanStyle(color = color), range.start + from, range.start + to)
+            }.toList()
+        }
     }
 
     private fun greentextLook(effects: EmoteEffects): TextLook? =
-        if (effects.styledText) effects.textLooks["greentext"] else null
+        if (effects.styledText) messageLook(effects, "greentext") else null
+
+    /** The channel's look for a whole message of kind [name]. On TV a
+     *  gradient is its first colour here (see gradientLetters). */
+    private fun messageLook(effects: EmoteEffects, name: String): TextLook? = effects.textLooks[name]?.let { look ->
+        val gradient = look.gradient?.takeIf { effects.textColorsOnly } ?: return look
+        look.copy(color = gradient.first(), gradient = null)
+    }
 
     /** Greentext as the channel draws it, else CyTube's green. */
     private fun greentextStyle(effects: EmoteEffects): SpanStyle {

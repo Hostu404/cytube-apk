@@ -447,11 +447,15 @@ class EmoteEffects(
     val lineClasses: Set<String> = emptySet(),
     /** Classes the CSS keeps within a line though their tag is a box
      *  (display: inline, inline-block…). */
-    val inlineClasses: Set<String> = emptySet()
+    val inlineClasses: Set<String> = emptySet(),
+    /** Of [styledText], the colours alone (TV: see TextLook.colorsOnly). */
+    val textColorsOnly: Boolean = false
 ) {
-    /** The same, with chat text drawn the channel's way ([looks]) or not. */
-    fun withTextLooks(looks: Map<String, TextLook>, styled: Boolean): EmoteEffects =
-        if (looks == textLooks && styled == styledText) this else copy(textLooks = looks, styledText = styled)
+    /** The same, with chat text drawn the channel's way ([looks]) or not;
+     *  with [colorsOnly], in its colours and otherwise as usual. */
+    fun withTextLooks(looks: Map<String, TextLook>, styled: Boolean, colorsOnly: Boolean = false): EmoteEffects =
+        if (looks == textLooks && styled == styledText && colorsOnly == textColorsOnly) this
+        else copy(textLooks = looks, styledText = styled, textColorsOnly = colorsOnly)
 
     /** The same, with [limits] on emotes in a message. */
     fun withEmoteLimits(limits: List<EmoteLimit>): EmoteEffects =
@@ -488,10 +492,11 @@ class EmoteEffects(
         floating: Set<String> = this.floating,
         emotesPerMessage: Int? = this.emotesPerMessage,
         lineClasses: Set<String> = this.lineClasses,
-        inlineClasses: Set<String> = this.inlineClasses
+        inlineClasses: Set<String> = this.inlineClasses,
+        textColorsOnly: Boolean = this.textColorsOnly
     ) = EmoteEffects(
         modifiers, baseEmotePx, textLooks, styledText, hiddenImages, emoteLimits, classFx, floating,
-        emotesPerMessage, lineClasses, inlineClasses
+        emotesPerMessage, lineClasses, inlineClasses, textColorsOnly
     )
 
     companion object {

@@ -1449,7 +1449,10 @@ private fun ExoSurface(
             val fresh = handle.mediaId != media.id
             if (resolved != null) {
                 val start = if (fresh) currentPlanStart(media, resolved.url) else media
-                handle.loadUrl(start, resolved.url, resolved.mimeType, resolved.headers, resolved.variant, resolved.textTracks)
+                handle.loadUrl(
+                    start, resolved.url, resolved.mimeType, resolved.headers, resolved.variant,
+                    resolved.textTracks, resolved.ownSubtitlesCarryOver
+                )
             } else {
                 val url = NativePlayerHandle.sourceUrl(media, qualityIndex)
                 val start = if (fresh) currentPlanStart(media, url) else media

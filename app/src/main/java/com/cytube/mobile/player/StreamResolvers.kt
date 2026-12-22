@@ -15,7 +15,11 @@ data class ResolvedStream(
      *  apart — see NativePlayerHandle.loadUrl. */
     val variant: String = "",
     /** Subtitles the resolver found with the stream (YouTube's captions). */
-    val textTracks: List<TextTrackSource> = emptyList()
+    val textTracks: List<TextTrackSource> = emptyList(),
+    /** Whether subtitles inside the stream come on by themselves with CC on,
+     *  as [textTracks] do: YouTube's captions are inside it for most videos,
+     *  and never marked as its default. See NativePlayerHandle.loadUrl. */
+    val ownSubtitlesCarryOver: Boolean = false
 )
 
 /**
@@ -85,7 +89,7 @@ object StreamResolvers {
     }
 
     private fun youTubeStream(it: YouTubeResolver.Resolved) =
-        ResolvedStream(it.url, it.mimeType, variant = it.label, textTracks = it.textTracks)
+        ResolvedStream(it.url, it.mimeType, variant = it.label, textTracks = it.textTracks, ownSubtitlesCarryOver = true)
 
     private fun driveStream(it: GoogleDriveResolver.Resolved) =
         ResolvedStream(it.url, it.mimeType, GoogleDriveResolver.STREAM_HEADERS, it.label)

@@ -272,7 +272,7 @@ fun SettingsScreen(
                     title = "Fade old messages",
                     // TV's hybrid chat isn't scrolled.
                     subtitle = if (isTv) {
-                        "Messages fade after 15 seconds."
+                        "Messages fade after 15 seconds. ↓ brings them back."
                     } else {
                         "Messages fade after 15 seconds. Scroll to bring them back."
                     },

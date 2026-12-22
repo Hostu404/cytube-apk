@@ -106,12 +106,17 @@ class NativePlayerHandle(val exo: ExoPlayer, context: Context) : PlayerHandle {
      *
      * "On" carries over to the subtitle files the app fetches (CyTube's,
      * YouTube's): a later item with some starts with one showing (see
-     * pickExternalOnLoad). A stream's own built-in subtitles are left to
-     * the stream's own default, so turning CC on for one manifest doesn't
-     * make an unrelated HLS stream start with its subtitles up. "Off"
-     * switches every kind off.
+     * pickExternalOnLoad), and so does a YouTube video whose captions are
+     * inside its stream (see applySubtitlePreference). Any other stream's
+     * own built-in subtitles are left to the stream's own default, so
+     * turning CC on for one manifest doesn't make an unrelated HLS stream
+     * start with its subtitles up. "Off" switches every kind off.
      */
     private var subtitlesWanted: Boolean? = null
+
+    /** The language of the last of a stream's own subtitles picked: the first
+     *  choice for the next YouTube video's (see applySubtitlePreference). */
+    private var pickedLanguage: String? = null
 
     /** Counts loads, so [SubtitleOptions.key] changes with every item. */
     private var loadGeneration = 0
@@ -137,6 +142,7 @@ class NativePlayerHandle(val exo: ExoPlayer, context: Context) : PlayerHandle {
             when {
                 group != null -> {
                     subtitlesWanted = true
+                    pickedLanguage = group.getTrackFormat(0).language
                     externalCaptions.select(null)
                     builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                         .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
@@ -167,7 +173,7 @@ class NativePlayerHandle(val exo: ExoPlayer, context: Context) : PlayerHandle {
      * offer for it ([files]: CyTube's and the resolver's), one of which
      * starts showing straight away with CC on (see pickExternalOnLoad).
      */
-    private fun applySubtitlePreference(files: List<TextTrackSource>, sameItem: Boolean) {
+    private fun applySubtitlePreference(files: List<TextTrackSource>, sameItem: Boolean, ownCarryOver: Boolean = false) {
         loadGeneration++
         // The subtitle files are extras: this runs inside load() and
         // loadUrl(), between handing ExoPlayer the item and preparing it, so
@@ -184,6 +190,16 @@ class NativePlayerHandle(val exo: ExoPlayer, context: Context) : PlayerHandle {
         // never show at once.
         val fileShowing = showFile || externalCaptions.selected >= 0
         builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitlesWanted != true || fileShowing)
+        // A YouTube video's own captions, none of which it marks default: with
+        // CC on, the language last picked, else the phone's, else English.
+        // Any other stream's stay as it says (see subtitlesWanted), by the
+        // player's usual rules.
+        if (ownCarryOver && subtitlesWanted == true) {
+            val languages = listOfNotNull(pickedLanguage, java.util.Locale.getDefault().language, "en").distinct()
+            builder.setPreferredTextLanguages(*languages.toTypedArray())
+        } else {
+            builder.setPreferredTextLanguageAndRoleFlagsToCaptioningManagerSettings()
+        }
         exo.trackSelectionParameters = builder.build()
     }
 
@@ -360,7 +376,9 @@ class NativePlayerHandle(val exo: ExoPlayer, context: Context) : PlayerHandle {
         cacheVariant: String = "",
         /** Captions the resolver found (YouTube's), offered in the CC menu
          *  with the item's own (see ExternalCaptions). */
-        resolvedTextTracks: List<TextTrackSource> = emptyList()
+        resolvedTextTracks: List<TextTrackSource> = emptyList(),
+        /** See ResolvedStream.ownSubtitlesCarryOver. */
+        ownSubtitlesCarryOver: Boolean = false
     ) {
         if (isReleased) return
         val previousId = mediaId
@@ -403,7 +421,8 @@ class NativePlayerHandle(val exo: ExoPlayer, context: Context) : PlayerHandle {
             }
             applySubtitlePreference(
                 subtitleFiles(media) + resolvedTextTracks,
-                sameItem = previousId == media.id && previousType == media.type
+                sameItem = previousId == media.id && previousType == media.type,
+                ownCarryOver = ownSubtitlesCarryOver
             )
             exo.prepare()
             publishSubtitleOptions(exo.currentTracks)

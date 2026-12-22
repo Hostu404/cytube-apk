@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawWithContent
@@ -99,6 +100,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.net.toUri
 import kotlin.math.abs
@@ -410,7 +412,7 @@ fun ChatPanel(
     // fixed video -> Nico -> chat bar stop order was never built to host.
     showEmotePickerButton: Boolean = true,
     /** Over video: something at the start of the message box, where the
-     *  emotes' button would be (TV's hybrid chat: its CC button). */
+     *  emotes' button would be (TV's hybrid chat: its vote and CC buttons). */
     boxLeading: (@Composable () -> Unit)? = null,
     /** The local user's name: other people's messages mentioning it get
      *  highlighted (see buildMentionRegex). Null for no highlighting. */
@@ -435,8 +437,8 @@ fun ChatPanel(
     snowfall: Snowfall? = null,
     /** Drink calls since this video started (see DrinkBar); 0 hides it. */
     drinkCount: Int = 0,
-    /** Someone's messages in a row under their name once (Settings, phone
-     *  only); off, each has its own name and time. */
+    /** Someone's messages in a row under their name once (Settings on a
+     *  phone; always on TV); off, each has its own name and time. */
     groupMessages: Boolean = false,
     /** What you've sent here, for the box's ↑ and ↓ (phone only; see
      *  SentChat). */
@@ -460,8 +462,8 @@ fun ChatPanel(
      *    ([showBox]) and while it's in use, sending putting it away with the
      *    keyboard;
      *  - with [fadeOldMessages], each message fading back 15 seconds after
-     *    it came in, scrolling the chat bringing them all back (see fades,
-     *    below);
+     *    it came in, scrolling the chat bringing them all back, or on TV the
+     *    message box being up (see fades, below);
      *  - the messages [overVideoTextScale] times their usual size;
      *  - a physical keyboard's typing going into the box when nothing's
      *    being typed in, and the box put away, keyboard and all, when it's
@@ -697,9 +699,10 @@ fun ChatPanel(
     // coming up, the older ones are faded already), and what's new stands
     // out. Scrolling the chat brings them all back up, to read, until
     // HYBRID_AWAKE_MS after it stops; nothing else does (a tap, the
-    // controls, typing). The clock they're judged by moves on only as the
-    // next one's time comes up: one wait, no ticking. Without the setting,
-    // none of this runs.
+    // controls, typing). On TV, where it isn't scrolled, the message box
+    // does, for as long as it's up (the remote's ↓). The clock they're
+    // judged by moves on only as the next one's time comes up: one wait, no
+    // ticking. Without the setting, none of this runs.
     val fades = overVideo && fadeOldMessages
     val fadeClock = remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var scrolledAwake by remember { mutableStateOf(false) }
@@ -725,6 +728,7 @@ fun ChatPanel(
             }
         }
     }
+    val allBright = scrolledAwake || (isTv && boxShown)
     // The messages, and the jump down to the latest: under the box as usual,
     // or, over video, down their side by themselves.
     val messageList: @Composable (Modifier) -> Unit = { listModifier ->
@@ -749,7 +753,18 @@ fun ChatPanel(
                 // batch of chat, every frame of every animated emote). Only
                 // while there's something above to scroll back to.
                 .drawWithContent {
-                    drawContent()
+                    // On TV, over video, where there's no scrolling up to
+                    // it, a message the top edge cuts isn't drawn at all.
+                    val cut = if (!overVideo || !isTv) 0 else {
+                        listState.layoutInfo.cutAtTop { hybridGapAbove(messages, it, groupMessages).roundToPx() }
+                    }
+                    if (cut > 0) {
+                        clipRect(left = -size.width, top = cut.toFloat(), right = 2 * size.width) {
+                            this@drawWithContent.drawContent()
+                        }
+                    } else {
+                        drawContent()
+                    }
                     if (!overVideo && listState.canScrollBackward) {
                         val fade = CHAT_TOP_FADE.toPx()
                         drawRect(
@@ -808,14 +823,17 @@ fun ChatPanel(
                 // A message straight after one of the same person's goes
                 // under it without their name again, like Discord; see
                 // continuesGroup. The gap between people is the wider one.
-                // Off in Settings (and on TV), every message has its name.
+                // Off in Settings (a phone's; TV always does it), every
+                // message has its name.
                 val continues = groupMessages && continuesGroup(messages.getOrNull(index - 1), msg)
                 val nameColor = remember(msg.username, msg.modFlair, nameColors, listBackground) {
                     chatNameColor(msg.username, msg.modFlair, nameColors, listBackground)
                 }
                 // Fade old messages: faded back on its own layer, each thing
                 // in it drawn faded, as the list's opacity is (below).
-                val ageAlpha = if (fades) rememberAgeAlpha(msg, fadeClock, scrolledAwake) else null
+                val ageAlpha = if (!fades) null else {
+                    rememberAgeAlpha(msg, fadeClock, allBright, faded = if (isTv) TV_FADED_ALPHA else FADED_ALPHA)
+                }
                 ChatRow(
                     msg = msg,
                     nameColor = nameColor,
@@ -825,9 +843,10 @@ fun ChatPanel(
                     animateText = index >= messages.size - ANIMATED_TEXT_NEWEST,
                     modifier = Modifier.padding(
                         top = when {
+                            overVideo -> hybridGapAbove(messages, index, groupMessages)
                             index == 0 -> 0.dp
-                            continues -> if (overVideo) 0.dp else 2.dp
-                            else -> if (overVideo) 6.dp else 8.dp
+                            continues -> 2.dp
+                            else -> 8.dp
                         }
                     ).then(
                         if (ageAlpha == null) {
@@ -1976,6 +1995,13 @@ private fun continuesGroup(prev: ChatMessage?, msg: ChatMessage): Boolean =
         prev.username.equals(msg.username, ignoreCase = true) &&
         prev.isPm == msg.isPm && prev.to == msg.to &&
         msg.timestamp - prev.timestamp in 0..CHAT_GROUP_MS
+
+/** Over video, the gap over the message at [index]: none over the first, nor
+ *  under one of the same person's ([group]: see continuesGroup). */
+private fun hybridGapAbove(messages: List<ChatMessage>, index: Int, group: Boolean): Dp {
+    val msg = messages.getOrNull(index)
+    return if (index == 0 || msg == null || (group && continuesGroup(messages[index - 1], msg))) 0.dp else 6.dp
+}
 
 /** Soft colours that all read on the chat's dark grey, for names the
  *  channel doesn't colour itself. */
