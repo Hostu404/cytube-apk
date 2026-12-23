@@ -344,7 +344,12 @@ data class TextLook(
     /** How it moves (a shake, a spin, a marquee): see TextMotion. Whether
      *  it does where it's drawn is up to how it's shown there (see
      *  TextMotion.applying). */
-    val motion: TextMotion? = null
+    val motion: TextMotion? = null,
+    /** Its [gradient] is over the words in it that have a colour of their own
+     *  too (a link, a red word): the text's fill is see-through
+     *  (-webkit-text-fill-color), which goes before any colour. One made with
+     *  a see-through colour only is under those. */
+    val gradientOverAll: Boolean = false
 ) {
     /** These, with [under]'s for whatever these don't set. */
     fun over(under: TextLook): TextLook = TextLook(
@@ -362,7 +367,8 @@ data class TextLook(
         smallCaps ?: under.smallCaps,
         textCase ?: under.textCase,
         fontFamily ?: under.fontFamily,
-        motion ?: under.motion
+        motion ?: under.motion,
+        if (gradient != null) gradientOverAll else under.gradientOverAll
     )
 
     /** Whether its colour or glow changes over time (see [colorAt] and
@@ -1792,7 +1798,8 @@ private val PAGE_SELECTORS = setOf(
  *  into a message has no keyframes to play); null for nothing. */
 private fun textLookOf(decls: Map<String, String>): TextLook? {
     val clipped = (decls["-webkit-background-clip"] ?: decls["background-clip"])?.contains("text") == true
-    val gradient = if (clipped) (decls["background-image"] ?: decls["background"])?.let(::gradientColors) else null
+    val gradient = (if (clipped) (decls["background-image"] ?: decls["background"])?.let(::gradientColors) else null)
+        ?.takeIf { it.size >= 2 }
     val decoration = (decls["text-decoration-line"] ?: decls["text-decoration"])?.lowercase()
     val look = TextLook(
         color = textColor(decls),
@@ -1803,7 +1810,8 @@ private fun textLookOf(decls: Map<String, String>): TextLook? {
         strike = decoration?.let { "line-through" in it },
         scale = decls["font-size"]?.let(::fontScale),
         shadow = decls["text-shadow"]?.let(::textShadow),
-        gradient = gradient?.takeIf { it.size >= 2 },
+        gradient = gradient,
+        gradientOverAll = gradient != null && decls["-webkit-text-fill-color"]?.let(::parseColorAlpha)?.let { it ushr 24 == 0 } == true,
         letterSpacingEm = decls["letter-spacing"]?.let(::letterSpacing),
         smallCaps = (decls["font-variant-caps"] ?: decls["font-variant"])?.trim()?.lowercase()?.let {
             if (it == "normal") false else if ("small-caps" in it || "petite-caps" in it) true else null

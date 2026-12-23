@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -181,7 +180,9 @@ internal fun MovingText(
     textFx: List<TextLook>,
     rowWidthPx: Int,
     pxScale: Float,
-    animateColors: Boolean
+    animateColors: Boolean,
+    /** The row's over the video (see ChatText). */
+    overVideo: Boolean
 ) {
     val motion = box.motion
     val startedAt = rememberSaveable { SystemClock.uptimeMillis() }
@@ -219,10 +220,11 @@ internal fun MovingText(
                 cameraDistance = 12f * density
             }
     ) {
-        Text(
+        ChatText(
             animatedChatText(box.text, textFx, animateColors),
             style = style,
             inlineContent = inline,
+            overVideo = overVideo,
             // Wrapped at the row's width, as it was measured (see
             // inlineMotions), so its lines break where its space expects.
             modifier = Modifier.layout { measurable, constraints ->
@@ -253,7 +255,6 @@ private const val TEXT_TICK_MS = 66L
 @Composable
 internal fun animatedChatText(text: AnnotatedString, fx: List<TextLook>, animate: Boolean = true): AnnotatedString {
     if (fx.isEmpty()) return text
-    val ranges = remember(text) { text.getStringAnnotations(ChatHtml.TEXT_FX_TAG, 0, text.length) }
     val startedAt = rememberSaveable { SystemClock.uptimeMillis() }
     val now = remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
     val holdStill = LocalEmotesStill.current || !animate
@@ -271,20 +272,16 @@ internal fun animatedChatText(text: AnnotatedString, fx: List<TextLook>, animate
     }
     val elapsed = if (animate) (now.longValue - startedAt).coerceAtLeast(0L) else 0L
     return remember(text, fx, elapsed) {
-        buildAnnotatedString {
-            append(text)
-            for (range in ranges) {
-                val look = range.item.toIntOrNull()?.let { fx.getOrNull(it) } ?: continue
-                // Its colour, its glow, or both, as they are now.
-                val color = look.colorAt(elapsed)
-                val shadow = look.shadowAt(elapsed)
-                if (color == null && shadow == null) continue
-                addStyle(
-                    SpanStyle(
-                        color = color?.let { Color(ChatHtml.readableColor(look, it)) } ?: Color.Unspecified,
-                        shadow = shadow?.let(ChatHtml::shadowOf)
-                    ),
-                    range.start, range.end
+        ChatHtml.styleTagged(text, ChatHtml.TEXT_FX_TAG) { index ->
+            val look = index.toIntOrNull()?.let { fx.getOrNull(it) }
+            // Its colour, its glow, or both, as they are now. (A gradient of
+            // its own is over its colour.)
+            val color = if (look?.gradient != null) null else look?.colorAt(elapsed)
+            val shadow = look?.shadowAt(elapsed)
+            if (look == null || color == null && shadow == null) null else {
+                SpanStyle(
+                    color = color?.let { Color(ChatHtml.readableColor(look, it)) } ?: Color.Unspecified,
+                    shadow = shadow?.let(ChatHtml::shadowOf)
                 )
             }
         }

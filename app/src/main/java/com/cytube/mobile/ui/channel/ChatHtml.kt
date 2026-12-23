@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.StringAnnotation
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import com.cytube.mobile.net.EmoteEffects
 import com.cytube.mobile.net.EmoteLimit
@@ -13,8 +14,8 @@ import com.cytube.mobile.net.EmoteModifier
 import com.cytube.mobile.net.EmoteSet
 import com.cytube.mobile.net.resolveMediaUrl
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -74,7 +75,7 @@ object ChatHtml {
 
     /** Starts the inline content id of a box of moving text (see
      *  [Rendered.motions]); never an address, as an emote's is. */
-    private const val MOTION_ID = "motion:"
+    internal const val MOTION_ID = "motion:"
 
     /** TV: marks text under a gradient (its index in RenderCtx.gradients)
      *  while a message is read; then its letters get their colours (see
@@ -83,6 +84,11 @@ object ChatHtml {
 
     private val GREENTEXT = Color(0xFF789922)
     private val SPOILER = Color(0xFF444444)
+
+    /** How a hidden spoiler is drawn: a solid blank run. Its letters aren't
+     *  drawn at all. Drawn in the block's colour, they'd still show by their
+     *  shadow, an emoji's own colours or an accent past the block's edge. */
+    internal val HIDDEN_SPOILER = SpanStyle(background = SPOILER, color = Color.Transparent, shadow = UNSEEN_SHADOW)
 
     /** A message of nothing but emotes shows them big when there are at most
      *  this many (see [Rendered.soloEmoteCount]); more show at the usual
@@ -228,7 +234,8 @@ object ChatHtml {
         val emotesId: Long,
         val dropImages: Boolean,
         val revealSpoilers: Boolean,
-        val revealedSpoilers: Set<Int>
+        val revealedSpoilers: Set<Int>,
+        val spoiler: Boolean
     )
 
     /** Parsed messages, always built with an unspecified link colour so the
@@ -254,7 +261,9 @@ object ChatHtml {
         /** Must match what the chat panel will pass (true on TV) — it's part
          *  of the cache key, so a mismatch makes every prewarm a wasted
          *  parse and every row a fresh one on the main thread. */
-        revealSpoilers: Boolean = false
+        revealSpoilers: Boolean = false,
+        /** See [render]; part of the key too. */
+        spoiler: Boolean = false
     ): Rendered {
         // Pre-parse using Unspecified link color; ChatHtml.render will hit cache
         // or fast path with zero contention on UI layout passes.
@@ -264,7 +273,8 @@ object ChatHtml {
             linkColor = Color.Unspecified,
             showImages = showImages,
             emotes = emotes,
-            revealSpoilers = revealSpoilers
+            revealSpoilers = revealSpoilers,
+            spoiler = spoiler
         )
     }
 
@@ -298,7 +308,9 @@ object ChatHtml {
          * the user has already tapped open — see ChatRow's per-message
          * reveal state. Ignored when [revealSpoilers] is true.
          */
-        revealedSpoilers: Set<Int> = emptySet()
+        revealedSpoilers: Set<Int> = emptySet(),
+        /** All of it is one spoiler, the first (0): a message sent with /sp. */
+        spoiler: Boolean = false
     ): Rendered {
         val cacheKey = RenderCacheKey(
             raw = raw,
@@ -307,7 +319,8 @@ object ChatHtml {
             emotesId = if (showImages || dropImages || emotes.effects.styledText) emotes.id else 0L,
             dropImages = dropImages,
             revealSpoilers = revealSpoilers,
-            revealedSpoilers = revealedSpoilers
+            revealedSpoilers = revealedSpoilers,
+            spoiler = spoiler
         )
         val base = renderBase(cacheKey, emotes)
         if (linkColor == Color.Unspecified) return base
@@ -340,8 +353,9 @@ object ChatHtml {
         // Fast path. The large majority of chat lines are plain text with no
         // markup and no entities; running those through a full HTML parse is
         // pure overhead on the hottest path in the app. A spoiler always
-        // arrives as a <span>, so plain text here can never contain one.
-        if (html.indexOf('<') < 0 && html.indexOf('&') < 0) {
+        // arrives as a <span>, so plain text here can never contain one; it
+        // can be one (/sp).
+        if (!key.spoiler && html.indexOf('<') < 0 && html.indexOf('&') < 0) {
             val plain = buildAnnotatedString {
                 if (greentext) pushStyle(greentextStyle(emotes.effects))
                 appendLinkified(html.trim { it == ' ' || it == '\n' || it == '\r' || it == '\t' })
@@ -363,7 +377,7 @@ object ChatHtml {
 
         var annotated = buildAnnotatedString {
             if (greentext) pushStyle(greentextStyle(emotes.effects))
-            walk(body, this, ctx)
+            if (key.spoiler) spoiler(body, this, ctx) else walk(body, this, ctx)
             flushStack(this, ctx)
             if (greentext) pop()
         }.gradientLetters(ctx.gradients)
@@ -412,18 +426,30 @@ object ChatHtml {
 
     /** Its links in [linkColor], underlined; itself when it has none. */
     private fun AnnotatedString.withLinkColor(linkColor: Color): AnnotatedString {
-        val linkAnnotations = getStringAnnotations(LINK_TAG, 0, length)
-        if (linkAnnotations.isEmpty()) return this
-        val original = this
-        return buildAnnotatedString {
-            append(original)
-            for (span in linkAnnotations) {
-                addStyle(
-                    SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
-                    span.start,
-                    span.end
-                )
+        if (!hasStringAnnotations(LINK_TAG, 0, length)) return this
+        val link = SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)
+        return styleTagged(this, LINK_TAG) { link }
+    }
+
+    /** [text] with each [tag] in it drawn as [styleFor] says for what the tag
+     *  holds (null: as it is), over everything else but its hidden spoilers:
+     *  a colour for all of a text would show what's in them. In a text with a
+     *  gradient, each goes where its tag is instead, over what that's in and
+     *  under what's in it, as on the page: a colour then shows in a gradient,
+     *  and not over one (see ownColors). */
+    internal fun styleTagged(text: AnnotatedString, tag: String, styleFor: (String) -> SpanStyle?): AnnotatedString {
+        if (text.spanStyles.any { it.item.brush is TextGradient }) {
+            return text.flatMapAnnotations { range ->
+                val style = if (range.tag == tag) styleFor((range.item as StringAnnotation).value) else null
+                if (style == null) listOf(range) else listOf(range, AnnotatedString.Range(style, range.start, range.end))
             }
+        }
+        return buildAnnotatedString {
+            append(text)
+            for (range in text.getStringAnnotations(tag, 0, text.length)) {
+                styleFor(range.item)?.let { addStyle(it, range.start, range.end) }
+            }
+            for (span in text.spanStyles) if (span.item == HIDDEN_SPOILER) addStyle(HIDDEN_SPOILER, span.start, span.end)
         }
     }
 
@@ -847,11 +873,16 @@ object ChatHtml {
 
     private val WORD_START = Regex("(?<![\\p{L}\\p{N}'])\\p{L}")
 
-    /** How the channel draws a kind of message by the class CyTube gives it
-     *  on the page ([addClass]: a /me action, a shout, a poll notice), from
-     *  its CSS; null for as usual. Greentext has its own (see render). */
-    fun kindLookOf(effects: EmoteEffects, addClass: String?): TextLook? =
-        addClass?.takeIf { it != "greentext" }?.let { messageLook(effects, it) }
+    /** How a kind of message is drawn by the class CyTube gives it on the
+     *  page ([addClass]: a /me action, a shout, a poll notice): as the
+     *  channel's CSS says, and the website's own for the rest (see
+     *  siteLookOf); null for as usual. Greentext has its own (see render). */
+    fun kindLookOf(effects: EmoteEffects, addClass: String?, overVideo: Boolean = false): TextLook? {
+        if (addClass == null || addClass == "greentext") return null
+        val site = siteLookOf(addClass, overVideo)
+        val channel = messageLook(effects, addClass) ?: return site
+        return if (site == null) channel else channel.over(site)
+    }
 
     /** Whether [el] is on lines of its own: a box by its tag (unless the
      *  CSS keeps its class within a line), or by its class's display. */
@@ -862,7 +893,7 @@ object ChatHtml {
     }
 
     /** Headings a little bigger than the text around them, as on the page. */
-    private val HEADING_SIZES = mapOf("h1" to 1.25.em, "h2" to 1.15.em)
+    internal val HEADING_SIZES = mapOf("h1" to 1.25.em, "h2" to 1.15.em)
 
     /** A box begins: on a new line, if anything shows on this one. */
     private fun startLine(builder: AnnotatedString.Builder, ctx: RenderCtx) {
@@ -890,21 +921,25 @@ object ChatHtml {
     /** Pushes [look]'s style (and, for a colour that changes over time, its
      *  TEXT_FX_TAG); returns how many to pop. */
     private fun pushLook(look: TextLook, builder: AnnotatedString.Builder, ctx: RenderCtx): Int {
-        var pushed = 0
+        // A look that only moves its text has no style to give it.
+        if (look.motion != null && look.copy(motion = null) == TextLook()) return 0
+        // TV: a gradient, by the letter.
+        val gradient = look.gradient?.takeIf { ctx.effects.textColorsOnly }
+        builder.pushStyle(spanStyleOf(if (gradient == null) look else look.copy(gradient = null)))
+        var pushed = 1
+        if (gradient != null) {
+            builder.pushStringAnnotation(GRADIENT_TAG, ctx.gradients.size.toString())
+            ctx.gradients.add(gradient)
+            pushed++
+        }
+        // (After its style: its colour as it changes is over the one it starts
+        // with. See styleTagged.)
         if (look.animatesColor) {
             builder.pushStringAnnotation(TEXT_FX_TAG, ctx.textFx.size.toString())
             ctx.textFx.add(look)
             pushed++
         }
-        // A look that only moves its text has no style to give it.
-        if (look.motion != null && look.copy(motion = null) == TextLook()) return pushed
-        // TV: a gradient, by the letter.
-        val gradient = look.gradient?.takeIf { ctx.effects.textColorsOnly }
-        builder.pushStyle(spanStyleOf(if (gradient == null) look else look.copy(gradient = null)))
-        if (gradient == null) return pushed + 1
-        builder.pushStringAnnotation(GRADIENT_TAG, ctx.gradients.size.toString())
-        ctx.gradients.add(gradient)
-        return pushed + 2
+        return pushed
     }
 
     /**
@@ -939,7 +974,7 @@ object ChatHtml {
     }
 
     /** Greentext as the channel draws it, else CyTube's green. */
-    private fun greentextStyle(effects: EmoteEffects): SpanStyle {
+    internal fun greentextStyle(effects: EmoteEffects): SpanStyle {
         val look = greentextLook(effects) ?: return SpanStyle(color = GREENTEXT)
         return SpanStyle(color = GREENTEXT).merge(spanStyleOf(look))
     }
@@ -956,9 +991,26 @@ object ChatHtml {
      *  readable on what it sits on (see readableArgb). */
     fun readableColor(look: TextLook, argb: Int): Int = readableArgb(argb, backgroundOf(look))
 
+    /** The colour [look] draws text in (a gradient's first), readable here;
+     *  null for the text's own. */
+    fun colorOf(look: TextLook): Color? = (look.gradient?.first() ?: look.color)?.let { Color(readableColor(look, it)) }
+
     /** How [look] draws text (its colour made readable here): for text
      *  drawn outside a message, a name the channel styles, say. */
     fun styleOf(look: TextLook): SpanStyle = spanStyleOf(look)
+
+    /** [style] as [look] draws a whole message in it. Its size is worked out
+     *  here, against [style]'s: an em in a TextStyle goes by Android's own
+     *  default size instead, far smaller than chat's. Its lines grow with it,
+     *  as on the page. A colour of its own shows over a gradient under it too
+     *  (see TextGradient). */
+    fun styleOf(look: TextLook, style: TextStyle): TextStyle {
+        val own = spanStyleOf(look)
+        val covers = own.color.isSpecified && (style.brush as? TextGradient)?.overAll == false
+        val styled = (if (covers) style.copy(brush = null) else style).merge(own)
+        val scale = look.scale ?: return styled
+        return styled.copy(fontSize = style.fontSize * scale, lineHeight = style.lineHeight * scale)
+    }
 
     /** A channel's text-shadow, as Compose draws it. */
     fun shadowOf(shadow: TextShadow): Shadow =
@@ -1003,7 +1055,14 @@ object ChatHtml {
             }
         )
         val gradient = look.gradient ?: return style
-        return style.merge(SpanStyle(brush = Brush.horizontalGradient(gradient.map { Color(readableArgb(it, PAGE)) })))
+        // On no highlight, or label: Android draws that box with the text's
+        // brush too, so the letters would be lost in it.
+        return style.merge(
+            SpanStyle(
+                brush = TextGradient(gradient.map { Color(readableArgb(it, PAGE)) }, look.gradientOverAll),
+                background = Color.Transparent
+            )
+        )
     }
 
     /** A plain emote. The id IS the url, so ChatRow can build the content
@@ -1053,20 +1112,20 @@ object ChatHtml {
     private const val FX_SEPARATOR = "\u001F"
 
     /**
-     * A `[spoiler]`/`<span class="spoiler">` span. Always gets a SPOILER_TAG
-     * annotation carrying its own index, whether hidden or not, so ChatRow
-     * can find "which spoiler is under this tap" even for one that's already
-     * revealed (tapping its plain text again re-hides it — see ChatRow).
-     * Hidden: colour-matched to its background (a solid blank run), with any
-     * links and emotes inside drawn as plain hidden text (see
-     * RenderCtx.inHiddenSpoiler). Revealed: no special style at all.
+     * A `[spoiler]`/`<span class="spoiler">` span, or all of a message sent
+     * with /sp. Always gets a SPOILER_TAG annotation carrying its own index,
+     * whether hidden or not, so ChatRow can find "which spoiler is under this
+     * tap" even for one that's already revealed (tapping its plain text again
+     * re-hides it — see ChatRow).
+     * Hidden: a solid blank run (see HIDDEN_SPOILER), with any links and
+     * emotes inside as plain hidden text (see RenderCtx.inHiddenSpoiler).
+     * Revealed: no special style at all.
      */
     private fun spoiler(child: Element, builder: AnnotatedString.Builder, ctx: RenderCtx) {
         val index = ctx.spoilerIndex++
         val hidden = !ctx.revealSpoilers && index !in ctx.revealedSpoilers
         builder.pushStringAnnotation(SPOILER_TAG, index.toString())
-        // No shadow either: a glow from around it would show the letters' shapes.
-        builder.pushStyle(if (hidden) SpanStyle(background = SPOILER, color = SPOILER, shadow = Shadow.None) else SpanStyle())
+        builder.pushStyle(if (hidden) HIDDEN_SPOILER else SpanStyle())
         val outer = ctx.inHiddenSpoiler
         ctx.inHiddenSpoiler = outer || hidden
         walk(child, builder, ctx)
@@ -1160,12 +1219,13 @@ object ChatHtml {
     fun emoteAt(text: AnnotatedString, offset: Int): String? =
         text.getStringAnnotations(EMOTE_TAG, offset, offset).firstOrNull()?.item
 
-    /** The tapped spoiler's own index (see SPOILER_TAG), or null if the tap
-     *  didn't land on one — ChatRow flips that index in or out of its
+    /** The tapped spoiler's own index (see SPOILER_TAG), after those of any
+     *  it's within (a "[sp]" in a message sent with /sp), or none if the tap
+     *  didn't land on one — ChatRow flips an index in or out of its
      *  per-message revealed set, which re-renders this same message with
      *  that one spoiler shown or hidden again. */
-    fun spoilerAt(text: AnnotatedString, offset: Int): Int? =
-        text.getStringAnnotations(SPOILER_TAG, offset, offset).firstOrNull()?.item?.toIntOrNull()
+    fun spoilersAt(text: AnnotatedString, offset: Int): List<Int> =
+        text.getStringAnnotations(SPOILER_TAG, offset, offset).mapNotNull { it.item.toIntOrNull() }.sorted()
 
     /**
      * Only bare http/https runs become links. Text CyTube already wrapped in an

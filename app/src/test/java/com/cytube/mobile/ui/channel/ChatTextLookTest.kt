@@ -3,6 +3,7 @@ package com.cytube.mobile.ui.channel
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import com.cytube.mobile.net.ChannelStyle
 import com.cytube.mobile.net.Emote
 import com.cytube.mobile.net.EmoteSet
@@ -87,6 +88,31 @@ class ChatTextLookTest {
     @Test fun aHiddenSpoilerStaysHidden() {
         val r = render("""<span class="spoiler"><span class="redtext">secret</span></span>""")
         assertTrue(Color.Red !in colorsOn(r.text, "secret"))
+        assertHidden(r.text, "secret")
+    }
+
+    @Test fun aColourOverAllOfItShowsNoHiddenSpoiler() {
+        // What a rainbow does, over and over (see animatedChatText).
+        val rainbow = render("""<span class="rainbow">wow <span class="spoiler">secret</span></span>""").text
+        val red = ChatHtml.styleTagged(rainbow, ChatHtml.TEXT_FX_TAG) { SpanStyle(color = Color.Red) }
+        assertEquals(Color.Red, colorsOn(red, "wow").last())
+        assertHidden(red, "secret")
+        // And a link.
+        val link = ChatHtml.render(
+            raw = """<a href="https://example.com">a <span class="spoiler">secret</span></a>""",
+            greentext = false, linkColor = Color.Blue, showImages = true
+        ).text
+        assertEquals(Color.Blue, colorsOn(link, "a ").last())
+        assertHidden(link, "secret")
+    }
+
+    /** [word]'s letters aren't drawn, nor any shadow of them: only a block. */
+    private fun assertHidden(text: AnnotatedString, word: String) {
+        val at = text.text.indexOf(word)
+        val look = text.spanStyles.filter { at in it.start until it.end }.fold(SpanStyle()) { look, span -> look.merge(span.item) }
+        assertEquals(0f, look.color.alpha, 0f)
+        assertEquals(0f, look.shadow!!.color.alpha, 0f)
+        assertEquals(1f, look.background.alpha, 0f)
     }
 
     @Test fun offMeansPlain() {

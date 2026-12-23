@@ -199,15 +199,20 @@ fun HomeScreen(
                 bottom = 32.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             )
         ) {
-            items(alerts, key = { "alert-${it.id}" }) { alert ->
-                AlertBanner(
-                    alert,
-                    onOpen = { alert.link?.let { openInBrowser(context, it) } },
-                    onDismiss = { scope.launch { updateAlerts.dismiss(alert.id) } },
-                    modifier = Modifier.fillMaxWidth().padding(start = Ma.MarginStart, end = Ma.MarginEnd, top = 8.dp)
-                )
-            }
+            // The banners and the search field are one item: a banner coming in
+            // as an item of its own moved the field to another place in the
+            // list, which made a new one, and the keyboard closed mid-search.
             item {
+                alerts.forEach { alert ->
+                    key(alert.id) {
+                        AlertBanner(
+                            alert,
+                            onOpen = { alert.link?.let { openInBrowser(context, it) } },
+                            onDismiss = { scope.launch { updateAlerts.dismiss(alert.id) } },
+                            modifier = Modifier.fillMaxWidth().padding(start = Ma.MarginStart, end = Ma.MarginEnd, top = 8.dp)
+                        )
+                    }
+                }
                 SearchField(
                     query = state.query,
                     onQueryChange = vm::setQuery,

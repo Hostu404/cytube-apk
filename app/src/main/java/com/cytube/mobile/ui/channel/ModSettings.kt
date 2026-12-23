@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cytube.mobile.net.BanEntry
+import com.cytube.mobile.net.GuestLogin
 import com.cytube.mobile.net.RankEntry
 import com.cytube.mobile.net.Ranks
 
@@ -260,7 +261,7 @@ internal fun RanksDialog(
                 OutlinedTextField(
                     value = adding,
                     // As CyTube's names: letters, digits, _ and -, up to 20.
-                    onValueChange = { adding = it.filter(::isNameChar).take(MAX_NAME) },
+                    onValueChange = { adding = it.filter(GuestLogin::isNameChar).take(GuestLogin.MAX_NAME) },
                     singleLine = true,
                     label = { Text("Add someone by name") },
                     modifier = Modifier.fillMaxWidth()
@@ -376,11 +377,6 @@ internal fun BanListDialog(entries: List<BanEntry>?, onUnban: (BanEntry) -> Unit
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } }
     )
 }
-
-private fun isNameChar(c: Char) = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '-'
-
-/** CyTube's longest name. */
-private const val MAX_NAME = 20
 
 /** A long option's worth (a page title, a link). */
 private const val MAX_OPTION_CHARS = 2_000

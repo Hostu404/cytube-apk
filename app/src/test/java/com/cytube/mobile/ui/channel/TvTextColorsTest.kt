@@ -125,7 +125,8 @@ class TvTextColorsTest {
 
     @Test fun greentextAndKindsOfMessage() {
         assertEquals(SpanStyle(color = Color(0xFF00FF00)), style("&gt;hi", greentext = true))
-        assertEquals(TextLook(color = 0xFFFFA500.toInt()), ChatHtml.kindLookOf(effects, "action"))
-        assertEquals(TextLook(color = 0xFFFF5555.toInt()), ChatHtml.kindLookOf(effects, "shout"))
+        // The channel's colours, over the website's own look for them.
+        assertEquals(TextLook(color = 0xFFFFA500.toInt(), italic = true), ChatHtml.kindLookOf(effects, "action"))
+        assertEquals(TextLook(color = 0xFFFF5555.toInt(), bold = true, scale = 24f / 14f), ChatHtml.kindLookOf(effects, "shout"))
     }
 }

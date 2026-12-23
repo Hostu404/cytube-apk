@@ -23,6 +23,7 @@ import com.cytube.mobile.data.AuthRepository
 import com.cytube.mobile.data.SettingsStore
 import com.cytube.mobile.data.guestNameToSave
 import com.cytube.mobile.di.Graph
+import com.cytube.mobile.net.GuestLogin
 import com.cytube.mobile.ui.theme.CyTubePageTheme
 import com.cytube.mobile.ui.theme.Ma
 import com.cytube.mobile.ui.theme.MaTextField
@@ -219,14 +220,16 @@ fun LoginScreen(onBack: () -> Unit) {
                 Spacer(Modifier.height(32.dp))
                 MaTextField(
                     value = guestName,
-                    onValueChange = { guestName = it.take(20) },
+                    // Only what CyTube takes in a name: with anything else in
+                    // it you'd join under a random one.
+                    onValueChange = { guestName = it.filter(GuestLogin::isNameChar).take(GuestLogin.MAX_NAME) },
                     label = "Guest name",
                     placeholder = guestPlaceholder,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    "Shown in chat when you're not signed in. Leave blank for a new " +
-                        "random name every time you join a channel.",
+                    "Shown in chat when you're not signed in. Letters, digits, - and _ " +
+                        "only. Leave blank for a new random name every time you join a channel.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

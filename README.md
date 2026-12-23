@@ -54,6 +54,7 @@ use out of it:
 
 * The channel's emotes and their effects (`/reverse`, `/rainbow`, `/overlay` and so on). Tap an emote in chat to reuse it.
 * Messages that mention you are highlighted. A moderator's `/d` drink calls stand out in amber, with the count above the chat.
+* `/me` and `/shout` look as they do on the website, and `/sp` hides a message until it's tapped (TVs show it).
 * Private messages (phone): tap a PM's name to reply, or the mail icon in the user list to start one.
 * Ignore someone with the block symbol by their name in the user list. Only you can tell.
 * **Group messages** (Settings) puts messages in a row from one person under one name. TVs always do.

@@ -193,6 +193,12 @@ data class QueueStatus(val message: String, val isError: Boolean = false, val in
 data class ChannelUiState(
     val channel: String = "",
     val connection: ConnectionState = ConnectionState.CONNECTING,
+    /** The server has let us into the channel: it takes no chat before that,
+     *  though we're connected (see chatHold). */
+    val joined: Boolean = false,
+    /** Seconds until the server lets us chat as a guest, while it won't yet
+     *  (see joinChatIn); null while there's nothing to wait for. */
+    val guestWait: Int? = null,
     val statusMessage: String? = null,
     val needsPassword: Boolean = false,
     val passwordWasWrong: Boolean = false,
@@ -321,6 +327,8 @@ data class ChannelUiState(
      *  voting rather than showing a vote that was never counted. True until
      *  the channel's permissions arrive. */
     val canVotePoll: Boolean = true,
+    /** The rank the channel asks for to chat (its "chat" permission). */
+    val chatRank: Double = 0.0,
     /** Which option the local user tapped this session. The server has no
      *  "your vote" field (see CyTube's own client, which tracks this the same
      *  way — button state only), so this is reset whenever the poll changes. */
@@ -413,6 +421,11 @@ data class ChannelUiState(
         ) Voteskip(votedSkip, voteskipTally?.toString()) else null
 
     val isLeader: Boolean get() = leader != null && leader == localUser
+
+    /** How many people are here. The server's own count takes in those without
+     *  a name, but can be ten seconds late (it's sent at most that often):
+     *  until then, those in the list. */
+    val connected: Int get() = maxOf(userCount, users.size)
 }
 
 /** [need] is what the server reports, which leaves out its own "at least one
@@ -615,7 +628,10 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.Default) {
                 for (msg in recent) {
                     runCatching {
-                        ChatHtml.prewarm(msg.html, msg.addClass == "greentext", shown.showEmotes, next, revealSpoilers = isTv)
+                        ChatHtml.prewarm(
+                            msg.html, msg.addClass == "greentext", shown.showEmotes, next,
+                            revealSpoilers = isTv, spoiler = msg.addClass == "spoiler"
+                        )
                     }
                 }
             }
@@ -945,7 +961,9 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         playerAttachedAtMs = SystemClock.elapsedRealtime()
         _state.value = _state.value.copy(connection = ConnectionState.CONNECTING)
         guestRetries = 0
+        refusedGuestName = null
         guestLoginRetryJob?.cancel()
+        update { it.copy(guestWait = null) }
         refusedRetryJob?.cancel()
         refusedRetryJob = null
         sessionRetryJob?.cancel()
@@ -988,8 +1006,27 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
      *  onSavedLoginRefused. connect() cancels it, like [refusedRetryJob]. */
     private var sessionRetryJob: Job? = null
 
-    /** Waiting out the server's one-guest-login-a-minute limit; see LoginResult. */
+    /** Waiting out the server's one-guest-login-a-minute limit; see joinChatIn. */
     private var guestLoginRetryJob: Job? = null
+
+    /** The guest name chosen on the Account screen, once the server has
+     *  refused it, with its reason: for when another is let in. */
+    private var refusedGuestName: Pair<String, String>? = null
+
+    /** Tries our guest login again in [seconds], counting down on screen
+     *  (ChannelUiState.guestWait). */
+    private fun joinChatIn(seconds: Int) {
+        guestLoginRetryJob = viewModelScope.launch {
+            for (left in seconds downTo 1) {
+                update { it.copy(guestWait = left) }
+                delay(1.seconds)
+            }
+            update { it.copy(guestWait = null) }
+            // Not a moment too early by the server's clock, or it's another wait.
+            delay(1.seconds)
+            client.retryGuestLogin()
+        }
+    }
 
     /** A fresh connection scheduled after the server refused one; see
      *  onConnectionRefused. connect() cancels it, so a manual retry (tapping
@@ -1118,6 +1155,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                     update {
                         it.copy(
                             connection = ConnectionState.CONNECTED,
+                            joined = false,
                             statusMessage = null,
                             leader = null,
                             poll = it.poll?.copy(closed = true),
@@ -1193,30 +1231,37 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 is CyTubeEvent.LoginResult -> {
+                    val waitSeconds = if (event.success) null else GuestLogin.cooldownSeconds(event.error)
                     update {
                         it.copy(
                             localUser = event.name ?: it.localUser,
-                            statusMessage = if (!event.success) event.error else null
+                            // The wait has its own words (see guestWait).
+                            statusMessage = if (event.success || waitSeconds != null) null else event.error
                         )
                     }
                     if (event.success) {
                         guestRetries = 0
                         loginRefusals = 0
+                        guestLoginRetryJob?.cancel()
+                        update { it.copy(guestWait = null) }
+                        if (event.guest) GuestLogin.joinedAtMs = SystemClock.elapsedRealtime()
+                        refusedGuestName?.let { (name, reason) ->
+                            refusedGuestName = null
+                            appendLocalNotice(
+                                "CyTube wouldn't take “$name” as your guest name, so you've joined as ${event.name}. $reason".trim()
+                            )
+                        }
                     } else if (savedCredential() == null) {
                         // Only guests are retried (an account's saved login
                         // either works or is dealt with by SessionExpired).
-                        val waitSeconds = GuestLogin.cooldownSeconds(event.error)
                         if (waitSeconds != null) {
                             // The server allows one guest login per IP a
                             // minute, so a quick reconnect is refused however
                             // good the name. Wait it out and try the SAME name;
                             // a random one would be refused just the same.
                             if (guestLoginRetryJob?.isActive != true) {
-                                update { it.copy(statusMessage = "Joining chat in ${waitSeconds}s…") }
-                                guestLoginRetryJob = viewModelScope.launch {
-                                    delay((waitSeconds + 1).seconds)
-                                    client.retryGuestLogin()
-                                }
+                                val sinceOurs = GuestLogin.joinedAtMs?.let { SystemClock.elapsedRealtime() - it }
+                                joinChatIn(GuestLogin.secondsLeft(waitSeconds, sinceOurs))
                             }
                         } else if (guestRetries < MAX_GUEST_RETRIES) {
                             // The name itself (taken here, registered,
@@ -1224,6 +1269,10 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                             // A one-off retry, not a saved preference — it
                             // never touches settingsStore, so it doesn't
                             // clobber a name chosen on the Account screen.
+                            // When it's that one that was refused, chat says
+                            // so once we're in (above).
+                            val tried = client.guestName
+                            if (tried == settings.guestName) refusedGuestName = tried to event.error.orEmpty().replace("  ", " ")
                             guestRetries++
                             client.retryGuestLogin("Guest" + (1000..9999).random())
                         }
@@ -1238,6 +1287,8 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                     refreshPermissions()
                 }
                 is CyTubeEvent.PermissionsChanged -> {
+                    // The first thing the server sends once we're in.
+                    update { it.copy(joined = true) }
                     channelPermissions = event.permissions
                     refreshPermissions()
                 }
@@ -1343,7 +1394,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                 is CyTubeEvent.ChatRefused -> noteRefusal(event.message)
                 is CyTubeEvent.ChatCooldown -> onChatCooldown(event.waitMs)
 
-                is CyTubeEvent.UserListReplaced -> update { it.copy(users = event.users.toPersistentList()) }
+                is CyTubeEvent.UserListReplaced -> update { it.copy(joined = true, users = event.users.toPersistentList()) }
                 is CyTubeEvent.UserJoined -> update { s ->
                     s.copy(users = s.users.removingAll { it.name == event.user.name }.adding(event.user))
                 }
@@ -1366,7 +1417,9 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 is CyTubeEvent.UserRankChanged -> update { s ->
-                    val idx = s.users.indexOfFirst { it.name == event.name }
+                    // The name comes as whoever changed it typed it, so
+                    // maybe not with the capitals it's listed with.
+                    val idx = s.users.indexOfFirst { it.name.equals(event.name, ignoreCase = true) }
                     if (idx < 0) s else s.copy(users = s.users.replacingAt(idx, s.users[idx].copy(rank = event.rank)))
                 }
                 is CyTubeEvent.UserCount -> update { it.copy(userCount = event.count) }
@@ -1532,7 +1585,10 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.Default) {
                 for (msg in recent) {
                     runCatching {
-                        ChatHtml.prewarm(msg.html, msg.addClass == "greentext", shown.showEmotes, next, revealSpoilers = isTv)
+                        ChatHtml.prewarm(
+                            msg.html, msg.addClass == "greentext", shown.showEmotes, next,
+                            revealSpoilers = isTv, spoiler = msg.addClass == "spoiler"
+                        )
                     }
                 }
             }
@@ -3061,9 +3117,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         if (text == lastRefusal && now - lastRefusalAtMs < REFUSAL_REPEAT_MS) return
         lastRefusal = text
         lastRefusalAtMs = now
-        appendLocalNotice(
-            ChatMessage(username = "", html = escapeHtml(text), timestamp = System.currentTimeMillis(), addClass = null, shadow = false)
-        )
+        appendLocalNotice(text)
     }
 
     private var chatCooldownJob: Job? = null
@@ -3109,6 +3163,7 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
         val canJump = perms?.allowsPlaylistAction("playlistjump", rank, playlistOpen) == true
         val canDelete = perms?.allowsPlaylistAction("playlistdelete", rank, playlistOpen) == true
         val canVote = perms?.allows("pollvote", rank) ?: true
+        val chatRank = perms?.raw?.optDouble("chat", 0.0) ?: 0.0
         val canSkip = voteskipAllowed && perms?.allows("voteskip", rank) == true
         val mod = ModPowers.of(perms, rank, playlistOpen)
         val locked = !playlistOpen
@@ -3116,13 +3171,13 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
             if (it.canQueue == canAdd && it.canQueueNext == canNext &&
                 it.canJump == canJump && it.canDelete == canDelete &&
                 it.canVotePoll == canVote && it.canVoteskip == canSkip &&
-                it.mod == mod && it.playlistLocked == locked
+                it.mod == mod && it.playlistLocked == locked && it.chatRank == chatRank
             ) it
             else it.copy(
                 canQueue = canAdd, canQueueNext = canNext,
                 canJump = canJump, canDelete = canDelete,
                 canVotePoll = canVote, canVoteskip = canSkip,
-                mod = mod, playlistLocked = locked
+                mod = mod, playlistLocked = locked, chatRank = chatRank
             )
         }
     }
@@ -3169,7 +3224,8 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
                         greentext = item.message.addClass == "greentext",
                         showImages = s.showEmotes,
                         emotes = s.emotes,
-                        revealSpoilers = isTv
+                        revealSpoilers = isTv,
+                        spoiler = item.message.addClass == "spoiler"
                     )
                     // Its emotes start loading now, not when its row is
                     // first drawn (see EmoteImages). One drawn with a
@@ -3235,6 +3291,11 @@ class ChannelViewModel(app: Application) : AndroidViewModel(app) {
             if (messages === s0.messages && s === s0) s0 else s.copy(messages = messages)
         }
     }
+
+    /** [text] as a message from the app itself, now. */
+    private fun appendLocalNotice(text: String) = appendLocalNotice(
+        ChatMessage(username = "", html = escapeHtml(text), timestamp = System.currentTimeMillis(), addClass = null, shadow = false)
+    )
 
     /** Puts a message generated by the app itself (not the server) into
      *  chat, through the same dedupe as real messages. */

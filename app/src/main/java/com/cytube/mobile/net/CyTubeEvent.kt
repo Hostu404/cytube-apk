@@ -15,7 +15,7 @@ sealed interface CyTubeEvent {
     /** Socket.IO has used up its reconnection attempts and stopped trying. */
     data object ReconnectGaveUp : CyTubeEvent
 
-    data class LoginResult(val success: Boolean, val name: String?, val error: String?) : CyTubeEvent
+    data class LoginResult(val success: Boolean, val name: String?, val error: String?, val guest: Boolean = false) : CyTubeEvent
     data class RankChanged(val rank: Double) : CyTubeEvent
     /** Our saved login cookie was refused: the server treats us as anonymous. */
     data object SessionExpired : CyTubeEvent

@@ -232,7 +232,7 @@ class CyTubeClient(
                 loginConfirmed = true
             }
             CyTubeEvent.LoginResult(ok, o.optString("name").ifBlank { null },
-                o.optString("error").ifBlank { null })
+                o.optString("error").ifBlank { null }, guest = o.optBoolean("guest", false))
         }
         s.on("rank") { args ->
             val rank = (args.firstOrNull() as? Number)?.toDouble() ?: 0.0
@@ -405,6 +405,9 @@ class CyTubeClient(
     }
 
     // ---- outbound ----
+
+    /** The guest name we last asked to join chat with; null with an account. */
+    val guestName: String? get() = (credential as? Credential.Guest)?.name
 
     /**
      * Re-sends the guest login frame without tearing the socket down: with a

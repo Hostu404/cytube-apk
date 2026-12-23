@@ -1,8 +1,11 @@
 package com.cytube.mobile.ui.channel
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import com.cytube.mobile.net.ChannelStyle
 import com.cytube.mobile.net.EmoteSet
 import org.junit.Assert.assertEquals
@@ -72,5 +75,19 @@ class TextStylingMoreTest {
         assertNull(ChatHtml.kindLookOf(effects, "greentext"))
         assertNull(ChatHtml.kindLookOf(effects, null))
         assertNull(ChatHtml.kindLookOf(effects, "drink"))
+    }
+
+    @Test fun aWholeMessagesSizeIsAgainstChats() {
+        val chat = TextStyle(fontSize = 15.sp, lineHeight = 21.sp)
+        // 12pt is 16px, and the page's chat 14.
+        val notice = ChatHtml.styleOf(ChatHtml.kindLookOf(effects, "poll-notify")!!, chat)
+        assertTrue(notice.fontSize.isSp && notice.lineHeight.isSp)
+        assertEquals(15f * 16f / 14f, notice.fontSize.value, 0.01f)
+        assertEquals(21f * 16f / 14f, notice.lineHeight.value, 0.01f)
+        // One with no size of its own is in chat's.
+        val action = ChatHtml.styleOf(ChatHtml.kindLookOf(effects, "action")!!, chat)
+        assertEquals(chat.fontSize, action.fontSize)
+        assertEquals(chat.lineHeight, action.lineHeight)
+        assertEquals(FontStyle.Italic, action.fontStyle)
     }
 }

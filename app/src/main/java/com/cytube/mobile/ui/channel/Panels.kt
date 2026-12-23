@@ -70,7 +70,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
@@ -89,6 +91,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.LinkAnnotation
@@ -270,7 +273,7 @@ private fun WithRowWidth(needed: Boolean, content: @Composable (Int?) -> Unit) {
 
 /** Where AnnotatedString.appendInlineContent keeps an inline content id
  *  (foundation's own INLINE_CONTENT_TAG, which isn't public). */
-private const val INLINE_CONTENT_TAG = "androidx.compose.foundation.text.inlineContent"
+internal const val INLINE_CONTENT_TAG = "androidx.compose.foundation.text.inlineContent"
 
 /** CyTube's chat text, in CSS px: what a channel's px values in moving
  *  text are measured against. */
@@ -289,19 +292,24 @@ private fun inlineMotions(
     inline: Map<String, InlineTextContent>,
     textFx: List<TextLook>,
     maxWidthPx: Int,
-    animateColors: Boolean
+    animateColors: Boolean,
+    overVideo: Boolean
 ): Map<String, InlineTextContent> {
     if (boxes.isEmpty()) return emptyMap()
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    return remember(boxes, style, inline, textFx, maxWidthPx, density, animateColors) {
+    // Not [style]'s size: a px doesn't grow with the text (a bigger /shout).
+    val chatTextSize = MaterialTheme.typography.bodyMedium.fontSize
+    return remember(boxes, style, inline, textFx, maxWidthPx, density, chatTextSize, animateColors, overVideo) {
         val width = maxWidthPx.coerceAtLeast(1)
-        val pxScale = with(density) { (if (style.fontSize.isSp) style.fontSize.toPx() else 14.sp.toPx()) / CHAT_TEXT_CSS_PX }
+        val pxScale = with(density) { chatTextSize.toPx() } / CHAT_TEXT_CSS_PX
         boxes.mapValues { (_, box) ->
             val placeholders = box.text.getStringAnnotations(INLINE_CONTENT_TAG, 0, box.text.length)
                 .mapNotNull { a -> inline[a.item]?.let { AnnotatedString.Range(it.placeholder, a.start, a.end) } }
+            // As ChatText draws it.
+            val shown = StyledText(box.text, style).asOnPage()
             val size = measurer.measure(
-                box.text, style, placeholders = placeholders, constraints = Constraints(maxWidth = width)
+                shown.text, shown.style, placeholders = placeholders, constraints = Constraints(maxWidth = width)
             ).size
             InlineTextContent(
                 Placeholder(
@@ -310,7 +318,7 @@ private fun inlineMotions(
                     placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
                 )
             ) {
-                MovingText(box, style, inline, textFx, width, pxScale, animateColors)
+                MovingText(box, style, inline, textFx, width, pxScale, animateColors, overVideo)
             }
         }
     }
@@ -387,13 +395,16 @@ private fun inlineEmotes(
 @Composable
 fun ChatPanel(
     messages: ImmutableList<ChatMessage>,
-    canSend: Boolean,
+    /** Why the box can't send just now, which it says, greyed out; null when
+     *  it can (see ChannelUiState.chatHold). */
+    hold: String?,
     showEmotes: Boolean,
     emotes: EmoteSet,
     onSend: (String) -> Unit,
     modifier: Modifier = Modifier,
-    /** What the box says while [canSend] is false: why it can't send. */
-    disabledHint: String = "Not connected",
+    /** TV: the remote stops at the box though it can't send ([hold]), as the
+     *  buttons beside it are reached from there. It takes no typing then. */
+    stopAtBox: Boolean = false,
     // TV only (see TvChatView) — the message list has no business capturing
     // D-pad focus at all there: the whole point of that screen is a fixed
     // video -> Nico -> chat bar stop order, and a chat message list that can
@@ -496,6 +507,7 @@ fun ChatPanel(
      *  one place (see ChatBoxState). */
     box: ChatBoxState = remember { ChatBoxState() }
 ) {
+    val canSend = hold == null
     val context = LocalContext.current
     val mentionRegex = remember(highlightName) { highlightName?.let(::buildMentionRegex) }
     val inputFocus = remember { FocusRequester() }
@@ -591,10 +603,18 @@ fun ChatPanel(
     //  - One that ends near the end without moving up (a touch at the bottom
     //    while a flood keeps landing) keeps following, and catches up on
     //    what arrived while the finger was down.
+    // Following also means staying at the newest one when there's less room
+    // for it all of a sudden, not only when another arrives: the keyboard
+    // came up, or a message got bigger (the channel's styles are in, after
+    // its recent chat).
     var following by remember { mutableStateOf(true) }
     LaunchedEffect(listState) {
         snapshotFlow { listState.canScrollForward }.collect { canScroll ->
-            if (!canScroll) following = true
+            if (!canScroll) {
+                following = true
+            } else if (following && !listState.isScrollInProgress) {
+                listState.scrollToItem(listState.layoutInfo.totalItemsCount - 1)
+            }
         }
     }
     LaunchedEffect(listState) {
@@ -860,14 +880,15 @@ fun ChatPanel(
                     ),
                     showEmotes = showEmotes,
                     emotes = emotes,
-                    onUsernameClick = { name -> draft = draft.insertReply(name) },
+                    // (Nothing goes in the box while it can't be typed in.)
+                    onUsernameClick = { name -> if (canSend) draft = draft.insertReply(name) },
                     onLinkClick = { url -> openInBrowser(context, url) },
                     overVideo = overVideo,
                     overVideoAtEnd = overVideoAtEnd,
                     // Tapping an emote someone already posted drops the same
                     // shortcode into the draft as picking it from the emote
                     // picker would — a quick way to reuse one you just saw.
-                    onEmoteClick = { code -> draft = draft.insertAtCursor(code) },
+                    onEmoteClick = { code -> if (canSend) draft = draft.insertAtCursor(code) },
                     // TV: the username's own clickable is what was actually
                     // grabbing D-pad focus out from under Up/Down swallowing
                     // above — that only stops key events that reach the list
@@ -961,7 +982,7 @@ fun ChatPanel(
 
     // What the box says while it's empty.
     val placeholderText = when {
-        !canSend -> disabledHint
+        hold != null -> hold
         pmTarget != null -> "Message $pmTarget privately"
         else -> "Message"
     }
@@ -1104,10 +1125,10 @@ fun ChatPanel(
                         if (boxLeading != null) {
                             boxLeading()
                         } else if (emotes.all.isNotEmpty() && showEmotePickerButton) {
-                            IconButton(onClick = { showEmotePicker = true }, modifier = Modifier.size(40.dp)) {
+                            IconButton(onClick = { showEmotePicker = true }, enabled = canSend, modifier = Modifier.size(40.dp)) {
                                 Icon(
                                     Icons.Default.Mood, contentDescription = "Emotes",
-                                    tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(22.dp)
+                                    tint = Color.White.copy(alpha = if (canSend) 0.7f else 0.3f), modifier = Modifier.size(22.dp)
                                 )
                             }
                         } else {
@@ -1117,7 +1138,8 @@ fun ChatPanel(
                             value = draft,
                             // No longer than the server lets a message be (see ChatDraft).
                             onValueChange = { draft = it.withinChatLimit(draft) },
-                            enabled = canSend,
+                            enabled = canSend || stopAtBox,
+                            readOnly = !canSend,
                             // A few lines at most: there's less height to spare.
                             maxLines = 4,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
@@ -1131,7 +1153,7 @@ fun ChatPanel(
                             ),
                             keyboardActions = KeyboardActions(onSend = {
                                 // Held while the server isn't taking messages; kept typed.
-                                if (!coolingDown) sendFromBox()
+                                if (canSend && !coolingDown) sendFromBox()
                             }),
                             decorationBox = { field ->
                                 Box(contentAlignment = Alignment.CenterStart) {
@@ -1206,8 +1228,11 @@ fun ChatPanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (emotes.all.isNotEmpty() && showEmotePickerButton) {
-                    IconButton(onClick = { showEmotePicker = true }) {
-                        Icon(Icons.Default.Mood, contentDescription = "Emotes", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    IconButton(onClick = { showEmotePicker = true }, enabled = canSend) {
+                        Icon(
+                            Icons.Default.Mood, contentDescription = "Emotes",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (canSend) 1f else 0.38f)
+                        )
                     }
                 }
                 OutlinedTextField(
@@ -1217,7 +1242,8 @@ fun ChatPanel(
                     placeholder = {
                         Text(placeholderText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
-                    enabled = canSend,
+                    enabled = canSend || stopAtBox,
+                    readOnly = !canSend,
                     // Grows with the draft instead of staying pinned to one line
                     // and scrolling the typed text sideways out of view — capped
                     // so a genuinely long paste can't take over the screen; still
@@ -1233,7 +1259,7 @@ fun ChatPanel(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = {
                         // Held while the server isn't taking messages; kept typed.
-                        if (!coolingDown) { onSend(draft.text); draft = TextFieldValue(""); recalled = null }
+                        if (canSend && !coolingDown) { onSend(draft.text); draft = TextFieldValue(""); recalled = null }
                     }),
                     modifier = Modifier.weight(1f).then(fieldModifier)
                 )
@@ -1600,7 +1626,8 @@ private const val NEKO_MAX_QUEUE = 30
 
 /** A comment as it flies: links left out, as nobody can tap one; only its
  *  emotes when [emotesOnly], or only its text when [textOnly] (both of which
- *  need emotes shown at all: otherwise they're text anyway). */
+ *  need emotes shown at all: otherwise they're text anyway). A /me's name is
+ *  part of its text. */
 private fun nekoRendered(
     msg: ChatMessage,
     showEmotes: Boolean,
@@ -1610,13 +1637,18 @@ private fun nekoRendered(
     revealSpoilers: Boolean
 ): ChatHtml.Rendered {
     val rendered = ChatHtml.withoutLinks(
-        ChatHtml.render(msg.html, msg.addClass == "greentext", Color.Unspecified, showEmotes, emotes, revealSpoilers = revealSpoilers)
+        ChatHtml.render(
+            msg.html, msg.addClass == "greentext", Color.Unspecified, showEmotes, emotes,
+            revealSpoilers = revealSpoilers, spoiler = msg.addClass == "spoiler"
+        )
     )
-    return when {
-        emotesOnly && showEmotes -> ChatHtml.emotesOnly(rendered)
+    val flying = when {
+        emotesOnly && showEmotes -> return ChatHtml.emotesOnly(rendered)
         textOnly && showEmotes -> ChatHtml.textOnly(rendered)
         else -> rendered
     }
+    if (!msg.action || flying.text.isBlank()) return flying
+    return flying.copy(text = actionName(msg, emotes.effects) + flying.text, soloEmoteCount = 0)
 }
 
 /** Never PMs: this flies messages across the video for anyone looking at
@@ -1714,9 +1746,10 @@ private fun FlyingCommentItem(
         onFinished()
     }
 
-    Text(
+    ChatText(
         text = rendered.text,
         inlineContent = inline,
+        overVideo = true,
         style = NEKO_TEXT_STYLE,
         color = Color.White,
         maxLines = 1,
@@ -1927,14 +1960,19 @@ internal fun chatNamePrefix(
     color: Color,
     /** What the channel's CSS adds to the name (see appendFlair). */
     flair: NameFlair? = null,
-    background: Color = Color.Black
+    background: Color = Color.Black,
+    /** What else a command does to it (see nameStyleOf). */
+    style: SpanStyle = SpanStyle()
 ): AnnotatedString = buildAnnotatedString {
-    withStyle(SpanStyle(color = color, fontWeight = FontWeight.SemiBold)) {
+    val onLabel = style.background.isSpecified
+    withStyle(SpanStyle(color = color, fontWeight = FontWeight.SemiBold).merge(style)) {
         pushStringAnnotation(CHAT_NAME_TAG, name)
-        appendNameWithFlair(flair?.replacement ?: name, flair, background)
+        if (onLabel) append("\u00A0")
+        appendNameWithFlair(flair?.replacement ?: name, flair, style.background.takeOrElse { background })
         append(if (isPm) " (PM): " else ": ")
         pop()
     }
+    if (onLabel) append(" ")
 }
 
 /** [shown], with [flair]'s before and after it, drawn as the channel draws
@@ -1985,13 +2023,18 @@ private fun DrinkBar(count: Int) {
     }
 }
 
-/** Marks the name at the start of a message over video (chatNamePrefix). */
+/** Unicode's left-to-right mark: what's after it reads on from there. */
+private const val LEFT_TO_RIGHT = "\u200E"
+
+/** Marks the name at the start of a message over video (chatNamePrefix), and
+ *  of a /me anywhere (actionName). */
 internal const val CHAT_NAME_TAG = "cp-name"
 
 /** [msg] goes under [prev] without a name: same person, same kind
- *  (public, or a PM with the same person), soon after. */
-private fun continuesGroup(prev: ChatMessage?, msg: ChatMessage): Boolean =
-    prev != null && !prev.isServerMessage && !msg.isServerMessage &&
+ *  (public, or a PM with the same person), soon after; and not one that
+ *  always has its name. */
+internal fun continuesGroup(prev: ChatMessage?, msg: ChatMessage): Boolean =
+    prev != null && !prev.isServerMessage && !msg.isServerMessage && !msg.alwaysNamed &&
         prev.username.equals(msg.username, ignoreCase = true) &&
         prev.isPm == msg.isPm && prev.to == msg.to &&
         msg.timestamp - prev.timestamp in 0..CHAT_GROUP_MS
@@ -2089,7 +2132,8 @@ private fun ChatRow(
     val rendered = remember(msg.html, msg.addClass, linkColor, showEmotes, emotes, revealSpoilers, revealedSpoilers) {
         ChatHtml.render(
             msg.html, msg.addClass == "greentext", linkColor, showEmotes, emotes,
-            revealSpoilers = revealSpoilers, revealedSpoilers = revealedSpoilers
+            revealSpoilers = revealSpoilers, revealedSpoilers = revealedSpoilers,
+            spoiler = msg.addClass == "spoiler"
         )
     }
     // A message that's nothing but emotes gets to actually be seen; one
@@ -2099,9 +2143,10 @@ private fun ChatRow(
     val inline = inlineEmotes(rendered.imageUrls, emoteHeight, rendered.fx)
 
     if (msg.isServerMessage) {
-        Text(
+        ChatText(
             rendered.text,
             inlineContent = inline,
+            overVideo = overVideo,
             style = aligned(MaterialTheme.typography.bodySmall),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = modifier.fillMaxWidth().padding(vertical = 2.dp)
@@ -2128,16 +2173,26 @@ private fun ChatRow(
     }
     // A moderator's drink call (/d): its kind, as the server marks it.
     val isDrinkCall = msg.addClass == "drink"
+    // How the rest are drawn (a /me, a shout; see kindLookOf), and if it's as
+    // well how their name and time are (a shout's).
+    val kindLook = remember(emotes.effects, msg.addClass, overVideo) { ChatHtml.kindLookOf(emotes.effects, msg.addClass, overVideo) }
+    val nameLook = kindLook?.takeIf { msg.nameAsKind }
+    val pmColor = MaterialTheme.colorScheme.tertiary
+    val drawnName = remember(msg.isPm, nameColor, kindLook, pmColor) {
+        if (msg.isPm) SpanStyle(color = pmColor) else nameStyleOf(msg, nameColor, kindLook)
+    }
     val rowModifier = when {
         // Over video: no band behind it. A slim bar in the sender's colour
         // down its outer edge instead, which the text lines up against; a
         // PM's or a mention's wider, in its own colour.
         overVideo -> {
             val barColor = when {
-                msg.isPm -> MaterialTheme.colorScheme.tertiary
+                msg.isPm -> pmColor
                 mentionsMe -> MaterialTheme.colorScheme.primary
                 isDrinkCall -> DRINK_COLOR
-                else -> nameColor
+                else -> drawnName.background.takeOrElse {
+                    nameLook?.takeIf { msg.modFlair == null }?.let(ChatHtml::colorOf) ?: nameColor
+                }
             }
             val barWidth = if (msg.isPm || mentionsMe || isDrinkCall) HIGHLIGHT_BAR_WIDTH else SENDER_BAR_WIDTH
             // A mention also has a blue wash from that edge, glowing brighter
@@ -2180,31 +2235,47 @@ private fun ChatRow(
 
     // The name and time on a line above the message; the same person's
     // next messages go under it with neither, like Discord. Over video, the
-    // name starts the message itself instead (namePrefix).
+    // name starts the message itself instead (namePrefix), and a /me's does
+    // everywhere, being part of what it says.
     val nameStyle = MaterialTheme.typography.labelLarge
     val timeStyle = MaterialTheme.typography.labelSmall
     val timeColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-    val pmColor = MaterialTheme.colorScheme.tertiary
     val shownName = if (isOutgoingPm) "You → ${msg.to ?: "?"}" else msg.username
     val flairBackground = MaterialTheme.colorScheme.background
-    val namePrefix = remember(continuesGroup, shownName, nameColor, msg.isPm, overVideo, pmColor, flair) {
-        if (overVideo && !continuesGroup) {
-            chatNamePrefix(shownName, msg.isPm, if (msg.isPm) pmColor else nameColor, flair, flairBackground)
-        } else null
+    val namePrefix = remember(continuesGroup, shownName, drawnName, msg.isPm, overVideo, flair, emotes.effects, kindLook) {
+        when {
+            msg.action -> actionName(msg, emotes.effects)
+            overVideo && !continuesGroup -> {
+                // A gradient the channel has for all of a message goes on
+                // through the name, as on the page: a name there has a colour
+                // of its own only with a moderator's hat on, on a label, or
+                // from the channel. (A shadow-muted message has none: it's
+                // all grey.)
+                val inGradient = !msg.shadow && msg.modFlair == null && msg.adminLabel == null &&
+                    (flair?.messageLook?.gradient ?: kindLook?.gradient) != null
+                val style = if (inGradient) drawnName.copy(color = Color.Unspecified) else drawnName
+                chatNamePrefix(shownName, msg.isPm, style.color, flair, flairBackground, style)
+            }
+            else -> null
+        }
     }
-    val flairInline = rememberFlairInline(if (continuesGroup) null else flair)
+    val flairInline = rememberFlairInline(if (continuesGroup || msg.action) null else flair)
     // A name whose colour or glow the channel animates (see appendNameWithFlair).
-    val nameFx = remember(flair) { flair?.look?.takeIf { it.animatesColor }?.let { listOf(it) } ?: emptyList() }
-    val header = remember(continuesGroup, shownName, nameColor, msg.timestamp, msg.isPm, overVideo, flair) {
-        if (continuesGroup || overVideo) {
+    val nameFx = remember(flair) { flair?.look?.takeIf { it.animatesColor && !msg.action }?.let { listOf(it) } ?: emptyList() }
+    val header = remember(continuesGroup, shownName, drawnName, msg.timestamp, msg.isPm, overVideo, flair, nameLook) {
+        if (continuesGroup || overVideo || msg.action) {
             null
         } else {
             buildAnnotatedString {
-                withStyle(nameStyle.toSpanStyle().copy(color = if (msg.isPm) pmColor else nameColor)) {
-                    appendNameWithFlair(flair?.replacement ?: shownName, flair, flairBackground)
+                // A shout's line is in its size and colours already.
+                val onLabel = drawnName.background.isSpecified
+                withStyle((if (nameLook == null) nameStyle.toSpanStyle() else SpanStyle()).merge(drawnName)) {
+                    if (onLabel) append("\u00A0")
+                    appendNameWithFlair(flair?.replacement ?: shownName, flair, drawnName.background.takeOrElse { flairBackground })
+                    if (onLabel) append("\u00A0")
                 }
                 append("  ")
-                withStyle(timeStyle.toSpanStyle().copy(color = timeColor)) {
+                withStyle(timeStyle.toSpanStyle().copy(color = if (nameLook == null) timeColor else Color.Unspecified)) {
                     append(formatTime(msg.timestamp))
                     if (msg.isPm) {
                         append("  ")
@@ -2232,7 +2303,7 @@ private fun ChatRow(
             Text(
                 if (nameFx.isEmpty()) header else animatedChatText(header, nameFx, animateText),
                 inlineContent = flairInline,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.let { if (nameLook == null) it else ChatHtml.styleOf(nameLook, it) },
                 modifier = Modifier
                     .then(if (usernameClickable) Modifier.clickable(onClick = onNameClick) else Modifier)
                     // Vertical only, so the name lines up with the message.
@@ -2245,19 +2316,29 @@ private fun ChatRow(
         var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
         // Coloured for now where the channel's text changes colour; taps are
         // matched against [hit], whose places are the same. Over video, both
-        // start with the name.
+        // start with the name; so do a /me's anywhere, whose time comes after
+        // it, as it has no name line for that.
         val animated = animatedChatText(text, rendered.textFx, animateText)
         val prefixShown = namePrefix?.let { if (nameFx.isEmpty()) it else animatedChatText(it, nameFx, animateText) }
-        val shown = if (prefixShown == null) animated else remember(prefixShown, animated) { prefixShown + animated }
+        val timeAfter = if (!msg.action || continuesGroup || overVideo) null else remember(msg.timestamp, timeStyle, timeColor, kindLook) {
+            buildAnnotatedString {
+                // (After Hebrew or Arabic, digits would go before it.)
+                append("$LEFT_TO_RIGHT  ")
+                withStyle(timeStyle.toSpanStyle().merge(colorIn(kindLook, timeColor)).copy(fontStyle = FontStyle.Normal)) { append(formatTime(msg.timestamp)) }
+            }
+        }
+        val shown = if (prefixShown == null) animated else remember(prefixShown, animated, timeAfter) {
+            (prefixShown + animated).let { if (timeAfter == null) it else it + timeAfter }
+        }
         val hit = if (namePrefix == null) text else remember(namePrefix, text) { namePrefix + text }
         // The channel's look for this person's messages, if it has one
         // (its own colours in the text still win, as on the page).
         // and for its kind (a /me action, a shout), which is on the
         // text itself on the page, so over this person's.
         val bodyStyle = aligned(MaterialTheme.typography.bodyMedium).let { base ->
-            flair?.messageLook?.let { base.merge(ChatHtml.styleOf(it)) } ?: base
+            flair?.messageLook?.let { ChatHtml.styleOf(it, base) } ?: base
         }.let { base ->
-            ChatHtml.kindLookOf(emotes.effects, msg.addClass)?.let { base.merge(ChatHtml.styleOf(it)) } ?: base
+            kindLook?.let { ChatHtml.styleOf(it, base) } ?: base
         }.let { base ->
             // A shadow-muted person's, which only moderators see: struck
             // through and grey, as the website shows its shadow chat.
@@ -2272,9 +2353,10 @@ private fun ChatRow(
         // Text the channel's CSS moves is a box no wider than the row (see
         // inlineMotions): measured only in a row that has some.
         WithRowWidth(rendered.motions.isNotEmpty()) { rowWidthPx ->
-            Text(
+            ChatText(
                 text = shown,
-                inlineContent = if (rowWidthPx == null) rowInline else rowInline + inlineMotions(rendered.motions, bodyStyle, inline, rendered.textFx, rowWidthPx, animateText),
+                inlineContent = if (rowWidthPx == null) rowInline else rowInline + inlineMotions(rendered.motions, bodyStyle, inline, rendered.textFx, rowWidthPx, animateText, overVideo),
+                overVideo = overVideo,
                 style = bodyStyle,
                 onTextLayout = { layout = it },
                 modifier = Modifier
@@ -2292,8 +2374,8 @@ private fun ChatRow(
                         detectTapGestures { pos ->
                             val l = layout ?: return@detectTapGestures
                             val offset = l.getOffsetForPosition(pos)
-                            // Over video, the name at its start: as a tap on the
-                            // name line is off video.
+                            // The name at its start (over video, and a /me's
+                            // anywhere): as a tap on the name line is.
                             if (usernameClickable && hit.getStringAnnotations(CHAT_NAME_TAG, offset, offset).isNotEmpty()) {
                                 onNameClick()
                                 return@detectTapGestures
@@ -2316,14 +2398,14 @@ private fun ChatRow(
                             // emote in it works like anywhere else, and a tap on its
                             // plain text hides it again. Skipped outright when
                             // revealSpoilers is on (TV): nothing is hidden there.
-                            val spoilerIndex = if (!revealSpoilers) ChatHtml.spoilerAt(hit, offset) else null
+                            val spoilers = if (!revealSpoilers) ChatHtml.spoilersAt(hit, offset) else emptyList()
+                            val hidden = spoilers.firstOrNull { it !in revealedSpoilers }
                             val link = if (overVideo) null else ChatHtml.linkAt(hit, offset)
                             when {
-                                spoilerIndex != null && spoilerIndex !in revealedSpoilers ->
-                                    revealedSpoilers = revealedSpoilers + spoilerIndex
+                                hidden != null -> revealedSpoilers = revealedSpoilers + hidden
                                 emote != null -> onEmoteClick(emote)
                                 link != null -> onLinkClick(link)
-                                spoilerIndex != null -> revealedSpoilers = revealedSpoilers - spoilerIndex
+                                spoilers.isNotEmpty() -> revealedSpoilers = revealedSpoilers - spoilers.last()
                             }
                         }
                     }

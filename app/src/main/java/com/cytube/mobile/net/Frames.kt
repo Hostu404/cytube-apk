@@ -302,24 +302,47 @@ data class ChatMessage(
     /** When it came in (SystemClock.elapsedRealtime), also assigned by the
      *  ViewModel as it's added to chat: how old it is, for hybrid chat's
      *  Fade old messages. 0 for one never added. */
-    val receivedAt: Long = 0L
+    val receivedAt: Long = 0L,
+    /** Sent with /me: its sender's name is part of what it says ("Dan
+     *  waves"), not in front of it. */
+    val action: Boolean = false,
+    /** Its sender's name always shows, even straight after another of
+     *  theirs: a /shout, a drink call (/d), a site administrator's /a; and
+     *  one that starts with somebody's name in bold, so as to pass for
+     *  theirs. */
+    val alwaysNamed: Boolean = false,
+    /** Its sender's name is drawn as its kind ([addClass]) is too: a
+     *  /shout's. */
+    val nameAsKind: Boolean = false,
+    /** The label (a class, "label-danger") a site administrator's name is
+     *  in, sent with /a; null for none. */
+    val adminLabel: String? = null
 ) {
     val isServerMessage: Boolean get() = username.isBlank() || username == "[server]"
 
     companion object {
         fun from(o: JSONObject, isPm: Boolean = false): ChatMessage {
             val meta = o.optJSONObject("meta") ?: JSONObject()
+            val html = o.optString("msg", "")
             return ChatMessage(
                 username = o.optString("username", ""),
-                html = o.optString("msg", ""),
+                html = html,
                 timestamp = o.optLong("time", System.currentTimeMillis()),
                 addClass = meta.optString("addClass").ifBlank { null },
                 shadow = meta.optBoolean("shadow", false),
                 isPm = isPm,
                 to = if (isPm) o.optString("to").ifBlank { null } else null,
-                modFlair = meta.optDouble("modflair", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+                modFlair = meta.optDouble("modflair", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
+                // (Commands do nothing in a PM, which has to look like one.)
+                action = !isPm && meta.optBoolean("action"),
+                alwaysNamed = meta.optBoolean("forceShowName") || STARTS_WITH_BOLD_NAME.containsMatchIn(html),
+                nameAsKind = meta.optBoolean("addClassToNameAndTimestamp"),
+                adminLabel = meta.optJSONObject("superadminflair")?.optString("labelclass")
             )
         }
+
+        /** "<strong>Ann: </strong>", which a chat filter makes of "*Ann: *". */
+        private val STARTS_WITH_BOLD_NAME = Regex("^\\s*<strong>\\w+\\s*:\\s*</strong>")
     }
 }
 

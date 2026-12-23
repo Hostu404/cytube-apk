@@ -957,8 +957,8 @@ fun ChannelScreen(
                         ChatPanel(
                             // Read here, so new chat recomposes the chat alone.
                             messages = messages.value,
-                            canSend = state.connection == ConnectionState.CONNECTED,
-                            disabledHint = chatUnavailableHint(state.connection),
+                            hold = state.chatHold,
+                            stopAtBox = state.connection == ConnectionState.CONNECTED,
                             showEmotes = state.showEmotes,
                             emotes = state.emotes,
                             onSend = onSendChat,
@@ -1081,7 +1081,8 @@ fun ChannelScreen(
                 WithMessages(messages) { msgs ->
                     TvChatView(
                         channel = state.channel,
-                        connection = state.connection,
+                        connected = state.connection == ConnectionState.CONNECTED,
+                        chatHold = state.chatHold,
                         emotes = state.emotes,
                         localUser = state.localUser,
                         messages = msgs,
@@ -1177,8 +1178,7 @@ fun ChannelScreen(
                         ChatPanel(
                             // Read here, so new chat recomposes the chat alone.
                             messages = messages.value,
-                            canSend = state.connection == ConnectionState.CONNECTED,
-                            disabledHint = chatUnavailableHint(state.connection),
+                            hold = state.chatHold,
                             showEmotes = state.showEmotes,
                             emotes = state.emotes,
                             onSend = onSendChat,
@@ -1522,7 +1522,7 @@ fun ChannelScreen(
             if (!WindowInsets.isImeVisible) {
                 PanelBar(
                     barInsets = barInsets,
-                    userCount = state.userCount,
+                    userCount = state.connected,
                     playlistCount = state.playlist.size,
                     // Or for a moderator, to open one.
                     pollOpen = state.poll != null || state.liveMod.polls,
@@ -1656,8 +1656,7 @@ fun ChannelScreen(
                 // Read here, so new chat recomposes the chat alone (see
                 // [state] at the top).
                 messages = messages.value,
-                canSend = state.connection == ConnectionState.CONNECTED,
-                disabledHint = chatUnavailableHint(state.connection),
+                hold = state.chatHold,
                 showEmotes = state.showEmotes,
                 emotes = state.emotes,
                 onSend = onSendChat,
@@ -2001,8 +2000,11 @@ private fun ConnectionLine(state: ChannelUiState) {
             "Compatibility View" to MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
         else -> when (state.connection) {
             ConnectionState.CONNECTED ->
-                (state.statusMessage ?: "${state.userCount} connected") to
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                (state.statusMessage ?: when {
+                    !state.joined -> "Connecting…"
+                    state.guestWait != null -> "Joining chat in ${state.guestWait}s…"
+                    else -> "${state.connected} connected"
+                }) to MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
             ConnectionState.CONNECTING -> "Connecting…" to MaterialTheme.colorScheme.onSurfaceVariant
             ConnectionState.RECONNECTING -> "Reconnecting…" to MaterialTheme.colorScheme.tertiary
             ConnectionState.DISCONNECTED -> "Disconnected" to MaterialTheme.colorScheme.error
@@ -2010,15 +2012,6 @@ private fun ConnectionLine(state: ChannelUiState) {
         }
     }
     Text(text, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
-}
-
-/** What the chat box says while it can't send: why, rather than "Log in to
- *  chat", which was shown for every reason (reconnecting while logged in,
- *  say) and isn't one at all — a guest can chat. */
-private fun chatUnavailableHint(connection: ConnectionState): String = when (connection) {
-    ConnectionState.CONNECTING -> "Connecting…"
-    ConnectionState.RECONNECTING -> "Reconnecting…"
-    else -> "Not connected"
 }
 
 /** This state without its chat (the messages, the unread PMs): what
@@ -2297,9 +2290,11 @@ private fun MotdSection(
             }
             Spacer(Modifier.height(6.dp))
             var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-            Text(
+            ChatText(
                 animatedChatText(rendered.text, rendered.textFx),
                 style = MaterialTheme.typography.bodySmall,
+                inlineContent = emptyMap(),
+                overVideo = false,
                 onTextLayout = { layout = it },
                 modifier = Modifier
                     .heightIn(max = 220.dp)
@@ -2823,7 +2818,9 @@ private fun backendNote(state: ChannelUiState): String {
 @Composable
 private fun TvChatView(
     channel: String,
-    connection: ConnectionState,
+    connected: Boolean,
+    /** Why the message box can't send, if it can't (see ChannelUiState.chatHold). */
+    chatHold: String?,
     emotes: EmoteSet,
     localUser: String?,
     messages: PersistentList<ChatMessage>,
@@ -3059,8 +3056,8 @@ private fun TvChatView(
         // implementation to keep in sync with the phone one.
         ChatPanel(
             messages = messages,
-            canSend = connection == ConnectionState.CONNECTED,
-            disabledHint = chatUnavailableHint(connection),
+            hold = chatHold,
+            stopAtBox = connected,
             showEmotes = showEmotes,
             emotes = emotes,
             onSend = onSendChat,
